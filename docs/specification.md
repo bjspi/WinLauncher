@@ -1167,8 +1167,10 @@ engine instead of an update. For pipx and other installed
 packages, WinLauncher shows the exact install command to copy instead of replacing
 its own running environment. `install.ps1`, meant for `irm ... | iex`, installs or
 updates to the newest release's wheel through pipx without git: it picks the newest
-Python 3.11-3.14 (x64) outside a virtual environment, installs Python with winget and
-pipx with pip when missing, closes a running instance and starts the new one. Git never prompts for credentials; a stalled git is
+Python 3.11-3.14 (x64) outside a virtual environment, preferring one that uv or another
+tool does not manage (`EXTERNALLY-MANAGED`, or a path under `uv\python`), installs Python with winget and
+pipx with pip when missing (with `uv tool install` when uv is there, because Pythons
+from uv refuse pip), closes a running instance and starts the new one. Git never prompts for credentials; a stalled git is
 stopped after two minutes.
 
 Search folders and excluded directories accept folders dragged from Explorer,

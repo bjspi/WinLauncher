@@ -24,21 +24,24 @@
     }
 
     # Tells a usable interpreter from the Microsoft Store stub, old versions and venvs,
-    # which pipx must not build on because they may be deleted at any time.
+    # which pipx must not build on because they may be deleted at any time. Managed marks
+    # a Python that uv (or another tool) owns: it refuses pip and uv may remove it.
     function Get-UsablePython([string]$Command, [string[]]$Prefix) {
         if (-not (Get-Command $Command -ErrorAction SilentlyContinue)) { return $null }
-        $probe = "import sys,sysconfig;print(sys.version_info[0],sys.version_info[1]," +
-            "sysconfig.get_platform(),sys.prefix!=sys.base_prefix,sys.executable,sep='|')"
+        $probe = "import os,sys,sysconfig;print(sys.version_info[0],sys.version_info[1]," +
+            "sysconfig.get_platform(),sys.prefix!=sys.base_prefix,os.path.isfile(os.path.join(" +
+            "sysconfig.get_path('stdlib'),'EXTERNALLY-MANAGED')),sys.executable,sep='|')"
         # A native program's stderr must not count as a PowerShell error here.
         $ErrorActionPreference = 'Continue'
         $output = & $Command @Prefix -c $probe 2>$null
         if ($LASTEXITCODE -ne 0 -or -not $output) { return $null }
-        $major, $minor, $platform, $inVenv, $executable = "$output".Trim().Split('|')
+        $major, $minor, $platform, $inVenv, $marked, $executable = "$output".Trim().Split('|')
         if ($major -ne '3' -or $platform -ne $requiredPlatform -or $inVenv -eq 'True') {
             return $null
         }
         if ([int]$minor -lt $oldestMinor -or [int]$minor -gt $newestMinor) { return $null }
-        return [pscustomobject]@{ Minor = [int]$minor; Executable = $executable }
+        $managed = $marked -eq 'True' -or $executable -like '*\uv\python\*'
+        return [pscustomobject]@{ Minor = [int]$minor; Managed = $managed; Executable = $executable }
     }
 
     function Find-Python {
@@ -50,7 +53,9 @@
             Get-UsablePython 'python3' @()
         ) | Where-Object { $_ }
         if (-not $found) { return $null }
-        return ($found | Sort-Object Minor -Descending | Select-Object -First 1).Executable
+        # A Python of its own beats a newer one that uv manages.
+        $sorted = $found | Sort-Object @{ Expression = 'Managed' }, @{ Expression = 'Minor'; Descending = $true }
+        return ($sorted | Select-Object -First 1).Executable
     }
 
     # New entries of the user's PATH reach this session, and the programs it starts.
@@ -90,6 +95,18 @@
         if (Test-PipxCommand @('pipx')) { return , @('pipx') }
         $viaPython = @($Python, '-m', 'pipx')
         if (Test-PipxCommand $viaPython) { return , $viaPython }
+        # Pythons that uv installed refuse pip (PEP 668), so uv installs pipx as its own tool.
+        if (Get-Command uv -ErrorAction SilentlyContinue) {
+            Write-Step 'Installing pipx with uv'
+            $ErrorActionPreference = 'Continue'
+            & uv tool install pipx | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw 'uv could not install pipx.' }
+            & uv tool update-shell *> $null
+            Update-SessionPath
+            $env:Path += ";$("$(& uv tool dir --bin)".Trim())"
+            if (Test-PipxCommand @('pipx')) { return , @('pipx') }
+            throw 'pipx was installed with uv but cannot be found. Open a new terminal.'
+        }
         Write-Step 'Installing pipx'
         & $Python -m pip install --user --upgrade --disable-pip-version-check pipx | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'pip could not install pipx.' }
