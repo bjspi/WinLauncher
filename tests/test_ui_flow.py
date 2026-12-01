@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from concurrent.futures import Future
 from dataclasses import dataclass, replace
@@ -2254,7 +2255,80 @@ class UiFlowTest(unittest.TestCase):
         self.assertIn(str(c.data_dir), arguments)
         self.assertIn("--no-hooks", arguments)
         self.assertIn("--show", arguments)  # The launcher was open, so it reopens.
+        self.assertNotIn("--settings", arguments)  # Settings was closed.
         application.return_value.quit.assert_called_once()
+
+    def test_a_second_start_opens_settings_or_restarts_the_running_instance(self):
+        from argparse import Namespace
+
+        from PySide6.QtNetwork import QLocalServer
+
+        from winlauncher.__main__ import _owner_request, _serve_requests
+
+        def request(**options) -> bytes:
+            defaults = {"restart": False, "settings": None, "background": False}
+            return _owner_request(Namespace(**(defaults | options)))
+
+        server = QLocalServer()
+        self.addCleanup(server.close)
+        name = f"winlauncher-test-{os.getpid()}"
+        QLocalServer.removeServer(name)
+        self.assertTrue(server.listen(name))
+        controller = Mock()
+        _serve_requests(server, controller)
+        # A second process, as a second start is: a thread of this one would hold
+        # Python's lock while it waits, and the owner could not answer meanwhile.
+        second_start = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import sys\n"
+                "from PySide6.QtCore import QCoreApplication\n"
+                "from winlauncher.__main__ import _hand_over_to_owner\n"
+                "app = QCoreApplication([])\n"
+                "sent = [_hand_over_to_owner(sys.argv[1], wish.encode()) for wish in sys.argv[2:]]\n"
+                "sys.exit(0 if all(sent) else 1)\n",
+                name,
+                request(settings="telegram").decode(),
+                request(restart=True).decode(),
+            ],
+            cwd=Path(__file__).resolve().parents[1],
+        )
+        deadline = time.monotonic() + 20
+        while second_start.poll() is None and time.monotonic() < deadline:
+            QApplication.processEvents()
+        for _ in range(10):  # The restart is queued after the request was read.
+            QApplication.processEvents()
+        self.assertEqual(second_start.wait(1), 0)
+        controller.edit_settings.assert_called_once_with("telegram")
+        controller.restart.assert_called_once()
+        controller.window.present.assert_not_called()
+
+    def test_settings_pages_open_by_title_in_any_case_also_when_already_open(self):
+        c = self.controller
+        with patch.object(SettingsDialog, "show"), patch.object(SettingsDialog, "activateWindow"):
+            c.edit_settings("ranking")
+            self.addCleanup(c._settings_closed)
+            self.assertEqual(c.settings_dialog.current_page(), "Ranking")
+            c.edit_settings("Shortcuts")
+        self.assertEqual(c.settings_dialog.current_page(), "Shortcuts")
+
+    def test_restart_reopens_settings_at_the_page_shown(self):
+        c = self.controller
+        with patch.object(SettingsDialog, "show"), patch.object(SettingsDialog, "activateWindow"):
+            c.edit_settings("Ranking")
+        self.addCleanup(c._settings_closed)
+        with (
+            patch("winlauncher.ui.controller.QProcess.startDetached", return_value=True) as start,
+            patch("winlauncher.ui.controller.QApplication.instance"),
+            patch(
+                "winlauncher.ui.controller.application_command",
+                side_effect=lambda arguments: ["host.exe", *arguments],
+            ),
+        ):
+            c.restart()
+        _program, arguments, _cwd = start.call_args.args
+        self.assertEqual(arguments[arguments.index("--settings") + 1], "Ranking")
 
     def test_settings_build_a_page_when_shown_and_read_only_built_pages(self):
         settings = replace(self.controller.settings, max_results=33, double_ctrl_ms=400)

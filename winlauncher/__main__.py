@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+from functools import partial
 from logging.handlers import QueueHandler, QueueListener, RotatingFileHandler
 from pathlib import Path
 
@@ -52,6 +53,8 @@ from winlauncher.ui.theme import app_icon, theme
 
 SHOW_REQUEST = b"show"
 PING_REQUEST = b"ping"  # A second background start only confirms the owner.
+RESTART_REQUEST = b"restart"  # `--restart`: the owner restarts as its tray's Restart does.
+SETTINGS_REQUEST = b"settings:"  # Followed by the page's title, UTF-8; may be empty.
 HANDOVER_TIMEOUT_SECONDS = 8
 REPLACE_WAIT_MS = 15_000  # A restarting instance releases the lock while quitting.
 CONNECT_TIMEOUT_MS = 200
@@ -86,9 +89,20 @@ def _parse_arguments() -> argparse.Namespace:
         "--no-hooks", action="store_true", help="Disable global shortcuts and Explorer typing"
     )
     parser.add_argument(
+        "--restart",
+        action="store_true",
+        help="Restart the running instance like its tray's Restart; start one if none runs",
+    )
+    parser.add_argument(
         "--replace",
         action="store_true",
         help="Wait for the running instance to exit and take over (used by Restart)",
+    )
+    parser.add_argument(
+        "--settings",
+        metavar="PAGE",
+        help="Open Settings at this page, such as Plugins or a plugin's name; also in the "
+        "running instance",
     )
     parser.add_argument("--version", action="version", version=f"WinLauncher {__version__}")
     return parser.parse_args()
@@ -259,12 +273,31 @@ def _send_request(instance: str, request: bytes) -> bool:
     return False
 
 
-def _serve_show_requests(server: QLocalServer, controller: LauncherController) -> None:
+def _owner_request(args: argparse.Namespace) -> bytes:
+    """What a second start asks of the running instance."""
+    if args.restart:
+        return RESTART_REQUEST
+    if args.settings is not None:
+        return SETTINGS_REQUEST + args.settings.encode("utf-8")
+    return PING_REQUEST if args.background else SHOW_REQUEST
+
+
+def _serve_requests(server: QLocalServer, controller: LauncherController) -> None:
+    """Answer second starts: show the search bar or Settings, or restart."""
+
     def receive(client: QLocalSocket) -> None:
-        if bytes(client.readAll()) == SHOW_REQUEST:
+        request = bytes(client.readAll())
+        client.disconnectFromServer()
+        if request == SHOW_REQUEST:
             logging.info("Show requested by a second process")
             controller.window.present()
-        client.disconnectFromServer()
+        elif request.startswith(SETTINGS_REQUEST):
+            logging.info("Settings requested by a second process")
+            page = request.removeprefix(SETTINGS_REQUEST).decode("utf-8", "replace")
+            controller.edit_settings(page)
+        elif request == RESTART_REQUEST:
+            logging.info("Restart requested by a second process")
+            QTimer.singleShot(0, controller.restart)  # After this client is let go.
 
     def accept_clients() -> None:
         while server.hasPendingConnections():
@@ -339,8 +372,7 @@ def main() -> int:
                 ERROR,
             )
             return 1
-        request = PING_REQUEST if args.background else SHOW_REQUEST
-        if _hand_over_to_owner(instance, request):
+        if _hand_over_to_owner(instance, _owner_request(args)):
             return 0
         message(
             None,
@@ -377,7 +409,7 @@ def main() -> int:
         if not server.listen(instance):
             raise OSError(server.errorString())
         controller = LauncherController(data_dir, hooks=not args.no_hooks, timings=timings)
-        _serve_show_requests(server, controller)
+        _serve_requests(server, controller)
         app.aboutToQuit.connect(controller.close)
         # WinLauncher starts quietly in the tray; without a tray it would be unreachable.
         # The very first start introduces it instead.
@@ -385,6 +417,8 @@ def main() -> int:
             QTimer.singleShot(0, controller.welcome)
         elif args.show or not QSystemTrayIcon.isSystemTrayAvailable():
             controller.window.present()
+        if args.settings is not None:
+            QTimer.singleShot(0, partial(controller.edit_settings, args.settings))
         QTimer.singleShot(0, timings.report)  # After the work the controller queued.
         return app.exec()
     except Exception as exc:

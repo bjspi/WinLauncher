@@ -156,7 +156,7 @@ after a restart.
 
 ### Several instances of one plugin
 
-**Add copy** on a plugin's page (Settings → Plugin settings → the plugin) adds another instance
+**Add copy** on a plugin's page (Settings → Plugins → the plugin) adds another instance
 of it, such as for a second Jira server or account. It loads from the next start,
 which WinLauncher offers right away, and gets a card of its own: on, off,
 keywords, routes, boost, interval and the plugin's options are its own, and so are
@@ -198,7 +198,7 @@ of the program may trust what it declares:
 
 - A plugin whose items take too long to rank — several thousand, say — is left out
   of ordinary searches after 3 slow searches in a row, until it lists new items;
-  its keywords still search it. **Settings → Plugin settings → Time limit per
+  its keywords still search it. **Settings → Plugins → Time limit per
   search** sets the limit (default 30 ms, 0 turns it off). Turning **In every
   search** off keeps a big plugin to its keywords for good.
 
@@ -262,7 +262,7 @@ only when both report no connectivity is the status **offline**. Missing or inco
 mean **unknown** unless the other check succeeds. A blocked HTTPS probe alone therefore
 does not mark an otherwise connected computer offline.
 
-**Settings → Plugin settings → All plugins → Pause plugins without internet**
+**Settings → Plugins → All plugins → Pause plugins without internet**
 pauses automatic refreshes while the status is offline. It defaults to off:
 local and VPN-only services may work without public internet. Cached items stay
 searchable, and **Refresh now**, **Refresh catalog**, opening items and plugin

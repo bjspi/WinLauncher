@@ -534,10 +534,12 @@ class SourceWatcherTest(unittest.TestCase):
         self.assertEqual(
             [section.list.item(i).text() for i in range(section.list.count())],
             [
-                "Chats  1.0.0\nTest plugins  ·  Not installed",
-                f"Jira  0.1.0\n{self.root / 'work'}  ·  Not active",
+                "Chats  1.0.0\nNot installed",
+                "Jira  0.1.0\nNot active",
             ],
         )
+        self.assertEqual(section.list.item(1).toolTip(), f"Jira from {self.root / 'work'}")
+        self.assertTrue(section.details.text().startswith("Chats from Test plugins"))
         self.assertEqual(section.main_button.text(), "Install and activate")
         self.assertFalse(section.uninstall_button.isHidden())
 
@@ -603,21 +605,27 @@ class SourceWatcherTest(unittest.TestCase):
         self.assertRegex(section.status.text(), r"^Checked at \d\d:\d\d: 2 plugins offered\.$")
 
 
-class EntryListTest(unittest.TestCase):
-    def test_a_short_list_shows_every_entry_without_scrolling(self):
+class EntryTilesTest(unittest.TestCase):
+    def test_tiles_wrap_into_rows_and_show_every_one_without_scrolling(self):
         from winlauncher.ui.theme import Appearance, theme
-        from winlauncher.ui.widgets import EntryList, line_icon
+        from winlauncher.ui.widgets import ENTRY_TILE_MIN_WIDTH, EntryTiles, line_icon
 
         QApplication.instance() or QApplication([])
-        theme().use(Appearance.LIGHT)  # The style sheet gives the list its frame.
-        entries = EntryList("Plugins")
-        self.addCleanup(entries.deleteLater)
-        for name in ("Chats\nInstalled", "Tickets\nActive"):
-            entries.add_entry(line_icon("plug"), name)
-        entries.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)  # Laid out, not seen.
-        entries.show()
+        theme().use(Appearance.LIGHT)  # The style sheet gives the grid its frame.
+        tiles = EntryTiles("Plugins")
+        self.addCleanup(tiles.deleteLater)
+        for name in ("Chats", "Tickets", "Wiki", "Mail", "Notes"):
+            tiles.add_entry(line_icon("plug"), f"{name}\nInstalled")
+        tiles.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)  # Laid out, not seen.
+        tiles.resize(2 * ENTRY_TILE_MIN_WIDTH + 60, 100)  # Room for two, not three.
+        tiles.show()
         QApplication.processEvents()
-        self.assertEqual(entries.verticalScrollBar().maximum(), 0)
+        rects = [tiles.visualItemRect(tiles.item(index)) for index in range(tiles.count())]
+        self.assertEqual(len({rect.top() for rect in rects}), 3)
+        self.assertGreater(rects[0].width(), ENTRY_TILE_MIN_WIDTH)  # Stretched to the row.
+        self.assertLessEqual(rects[1].right(), tiles.viewport().width())
+        self.assertEqual(tiles.verticalScrollBar().maximum(), 0)
+        self.assertLessEqual(rects[-1].bottom(), tiles.viewport().height())
 
 
 if __name__ == "__main__":

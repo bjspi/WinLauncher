@@ -853,12 +853,15 @@ class LauncherController(QObject):
     def edit_settings(self, page: str = "") -> None:
         """Show Settings as a window of its own, so the search bar stays usable in front.
 
-        A second request brings the open window forward instead of opening another.
+        A second request brings the open window forward instead of opening another,
+        at `page` if one is named.
         The bar stays on top of every window, so it steps aside: what opened last
         is in front, and the bar comes back over Settings when it is called again.
         """
         self.window.hide()
         if (dialog := self.settings_dialog) is not None:
+            if page:
+                dialog.show_page(page)
             dialog.showNormal()
             dialog.raise_()
             dialog.activateWindow()
@@ -1139,6 +1142,9 @@ class LauncherController(QObject):
         arguments = ["--replace", "--data-dir", str(self.data_dir)]
         if self.window.isVisible():
             arguments.append("--show")
+        if self.settings_dialog is not None:
+            # Such as after installing a plugin: Settings comes back at the same page.
+            arguments += ["--settings", self.settings_dialog.current_page()]
         if not self.hooks_requested:
             arguments.append("--no-hooks")
         self._stop_keyboard()  # Never run two global keyboard hooks at once.

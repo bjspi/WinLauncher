@@ -8,6 +8,8 @@ are and how releases are built. The README covers building and testing.
 ```powershell
 python -m winlauncher                         # start in the tray
 python -m winlauncher --show                  # start and open the search bar
+python -m winlauncher --settings Plugins      # open Settings at a page, such as Telegram
+python -m winlauncher --restart               # restart the running instance
 python -m winlauncher --no-hooks              # no global shortcuts or Explorer typing
 python -m winlauncher --data-dir D:\Temp\Try  # separate settings and catalog
 python -m winlauncher --version
@@ -15,7 +17,10 @@ python -m winlauncher --version
 
 WinLauncher starts quietly in the tray; press <kbd>Ctrl</kbd> <kbd>Ctrl</kbd> to search.
 Starting it again opens the running instance's search bar, unless the second start
-uses `--background`.
+uses `--background`. With `--settings PAGE` it opens the running instance's Settings
+at that page (a page's or a plugin's name, in any case); `--restart` restarts the
+running instance, or starts one if none runs. `--replace` is Restart's own: it only
+waits for the running instance to quit, so typed by hand it waits in vain.
 
 ## Local Rust build files
 

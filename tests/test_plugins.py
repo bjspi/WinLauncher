@@ -1379,9 +1379,9 @@ class PluginUiTest(unittest.TestCase):
         results = [
             dialog.search.results.item(row).text() for row in range(dialog.search.results.count())
         ]
-        self.assertIn(f"{name}\nPlugin settings", results)  # The card's header.
+        self.assertIn(f"{name}\nPlugins", results)  # The card's header.
         # Its rows, found by the plugin's name, name the plugin as their place.
-        self.assertTrue(any(text.endswith(f"\nPlugin settings › {name}") for text in results))
+        self.assertTrue(any(text.endswith(f"\nPlugins › {name}") for text in results))
 
     def test_settings_page_edits_the_plugin(self):
         from winlauncher.ui.settings import SettingsDialog
@@ -1548,8 +1548,8 @@ class PluginUiTest(unittest.TestCase):
         self.assertNotEqual(plugin_icon(self.plugin, source).cacheKey(), plug)
         self.assertEqual(plugin_icon(self.plugin, PluginSource("fake")).cacheKey(), plug)
 
-    def test_each_plugin_has_a_page_listed_below_plugin_settings_while_it_is_chosen(self):
-        from winlauncher.ui.settings import PLUGIN_SETTINGS, SettingsDialog
+    def test_each_plugin_has_a_page_listed_below_plugins_while_it_is_chosen(self):
+        from winlauncher.ui.settings import PLUGINS, SettingsDialog
 
         dialog = SettingsDialog(
             self.controller.settings,
@@ -1558,16 +1558,17 @@ class PluginUiTest(unittest.TestCase):
         )
         self.addCleanup(dialog.deleteLater)
         titles = [dialog.nav.item(row).text() for row in range(dialog.nav.count())]
-        parent = titles.index(PLUGIN_SETTINGS)
+        self.assertNotIn("Plugin settings", titles)  # Its settings are on Plugins.
+        parent = titles.index(PLUGINS)
         row = parent + 1
         self.assertEqual(titles[row], self.plugin.label)
-        self.assertTrue(dialog.nav.item(row).isHidden())  # Only below Plugin settings.
+        self.assertTrue(dialog.nav.item(row).isHidden())  # Only below Plugins.
         dialog.nav.setCurrentRow(parent)
         self.assertFalse(dialog.nav.item(row).isHidden())
         dialog.nav.setCurrentRow(row)
         card = dialog.plugin_pages.cards[0]
         self.assertTrue(card.isVisibleTo(dialog.pages.currentWidget()))
-        self.assertNotIn(card, dialog.plugin_pages.settings_sections)
+        self.assertNotIn(card, dialog.plugin_pages.sections)
         dialog.nav.setCurrentRow(0)
         self.assertTrue(dialog.nav.item(row).isHidden())
         dialog.show_page(self.plugin.label)  # Opened from search, it lists them again.

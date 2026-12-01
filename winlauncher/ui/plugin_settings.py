@@ -309,10 +309,9 @@ class PluginCard(Card):
 class PluginPages(QObject):
     """The plugin pages of the Settings dialog.
 
-    `install_sections` installs plugins and lists where they come from;
-    `settings_sections` holds what all plugins share, and each card of `cards`
-    gets a page of its own below it, so setting plugins up stays apart from
-    getting them.
+    `sections` make up the Plugins page: the plugins the sources offer, what all
+    plugins share, and where they come from. Each card of `cards` gets a page of
+    its own, listed below it.
     """
 
     # Copies were added or removed: an edit no widget reports.
@@ -353,7 +352,12 @@ class PluginPages(QObject):
             if sources is not None
             else None
         )
-        self.install_sections = self._install_sections()
+        self.sections = self._sections(self._shared_card(settings))
+        scheduler.status_changed.connect(self.show_status)
+        self.show_status()
+
+    def _shared_card(self, settings: Settings) -> Card:
+        """What all plugins share."""
         self.time_limit = sized_number(
             NumberField(PLUGIN_TIME_LIMIT_RANGE_MS, settings.plugin_time_limit_ms, "ms")
         )
@@ -379,25 +383,17 @@ class PluginPages(QObject):
             "it. 0 turns the limit off.",
             _with_unit(self.time_limit, "ms"),
         )
-        self.settings_sections: list[QWidget] = [
-            section_title("All plugins"),
-            shared,
-            _note(
-                "Each plugin has a page of its own, listed below Plugin settings at the left."
-                if self.cards
-                else "No plugin is loaded. Install or activate one under Plugins; it loads at "
-                "the next start."
-            ),
-        ]
-        scheduler.status_changed.connect(self.show_status)
-        self.show_status()
+        return shared
 
-    def _install_sections(self) -> list[QWidget]:
+    def _sections(self, shared: Card) -> list[QWidget]:
+        """The Plugins page: getting plugins, what they all share, and where they come from."""
         sections: list[QWidget] = []
         if self.source_section is not None:
             sections.extend(self.source_section.sections)
         if self.host.problems:
             sections.append(_note("Not loaded: " + " ".join(self.host.problems)))
+        sections.append(section_title("All plugins"))
+        sections.append(shared)
         if self.source_section is not None:
             sections.append(section_title("Where plugins come from"))
             sections.append(self.source_section.sources_card)
@@ -413,10 +409,16 @@ class PluginPages(QObject):
                 buttons,
             )
             sections.append(folder)
+        pages = (
+            "Each loaded plugin has a page of its own, listed below Plugins at the left."
+            if self.cards
+            else "No plugin is loaded yet."
+        )
         sections.append(
             _note(
-                "Plugins are loaded once at start, so installing, activating or removing one "
-                "takes effect after a restart. Writing your own is documented in docs/plugins.md."
+                f"{pages} Plugins are loaded once at start, so installing, activating or "
+                "removing one takes effect after a restart. Writing your own is documented in "
+                "docs/plugins.md."
             )
         )
         return sections

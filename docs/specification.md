@@ -830,11 +830,11 @@ usable `PluginCommand` values are dropped. No plugin call runs on the GUI thread
 and the worker threads are daemons, so a plugin stuck in a call delays only other
 plugin work and never prevents WinLauncher from quitting.
 
-Settings has two plugin pages. **Plugins** gets plugins: what the sources offer,
-the problems of the last start, the source list and the plugin folder. **Plugin
-settings** holds what all plugins share. Each loaded plugin has a page of its own
-with its card, listed indented below Plugin settings with the plugin's icon; these
-entries show only while Plugin settings or one of them is chosen (a click on a page
+Settings has one **Plugins** page: what the sources offer, the problems of the
+last start, what all plugins share (**All plugins**), the source list and the
+plugin folder. Each loaded plugin has a page of its own
+with its card, listed indented below Plugins with the plugin's icon; these
+entries show only while Plugins or one of them is chosen (a click on a page
 below them folds them away once the button is released, so the clicked page stays
 selected), and the entry of
 a plugin whose switch is off is faded, as soon as it is switched. A card's header
@@ -909,7 +909,7 @@ through `context.internet()`, including the individual probe results and timesta
 It is a hint, not a guarantee of access to a particular service or VPN.
 
 **Pause plugins without internet** (`plugins_pause_offline`, default false) under
-**Plugin settings → All plugins** skips automatic refreshes when offline, including
+**Plugins → All plugins** skips automatic refreshes when offline, including
 queued refreshes that have not called the plugin yet. Cached results, manual
 refreshes, open actions and commands keep working. Running calls are not interrupted,
 and unknown status does not pause refreshes. After offline, the next online check
@@ -996,9 +996,11 @@ of plugin folders. Folders starting with `_` or without `plugin.py` are not
 offered. Settings written by 0.12 or 0.13 are read as sources: their catalogs and
 plugin folders become sources, and every plugin those folders loaded is activated.
 
-**Available plugins** on the Plugins page lists every offer with its manifest's
-`name` (else the folder name), `version`, `description`, `requires` and `icon` (an
-image file inside the plugin folder; else a generic plug), and its state. A remote plugin is not installed, installed, has an update (the installed
+**Available plugins** on the Plugins page shows every offer as a tile, as many
+side by side as the window's width allows: its manifest's `icon` (an image file
+inside the plugin folder; else a generic plug), `name` (else the folder name),
+`version` and its state. The chosen tile's source (also its tooltip),
+`description` and `requires` show below the tiles. A remote plugin is not installed, installed, has an update (the installed
 version differs), or is blocked because `<data>/plugins` holds a folder of that
 name that did not come from this source; a local one is active or not. A state that
 changes at the next start says so. A plugin with `requires` shows the command that
@@ -1050,8 +1052,8 @@ list (Ctrl+F), finds pages and each titled row of their cards, plugin cards
 included: every typed word must appear, ignoring case, in the title, description
 or page name; title matches come first. The matches replace the page list while
 text is typed, each with its page below it, and for a plugin card's rows the page
-and the plugin, such as Plugin settings › Jira, so the plugin's name finds them
-too; a plugin's card is found under Plugin settings and opens the plugin's page. The
+and the plugin, such as Plugins › Jira, so the plugin's name finds them
+too; a plugin's card is found under Plugins and opens the plugin's page. The
 first search builds the pages not shown yet. The field, with a magnifier,
 is a shade off the sidebar until it has the focus; opening Settings focuses the page list. Enter or a click opens the page, scrolls to the row, showing the card's
 header instead for a row hidden with a plugin that is off, and lights the row up
@@ -1102,7 +1104,10 @@ status, L Log file, K Settings, W Start with Windows, C Center search bar, H Cle
 history, U updates, A About, N Restart and Q Quit. A click on an entry within 0.4 s
 after a menu opens is ignored: the tray menu opens upwards with Quit under the pointer,
 and a touchpad tap right after the right-click would otherwise quit. Restart starts a replacement process that waits for the
-running one to release its instance lock, so two keyboard hooks never run at once. Clear search
+running one to release its instance lock, so two keyboard hooks never run at once. Every
+restart (from the tray, or from Settings after installing, activating or copying a plugin)
+reopens what was open: the search bar (`--show`) and Settings at the page shown
+(`--settings PAGE`). Clear search
 history asks for confirmation first and keeps favorites.
 
 Autostart reads and writes its per-user `.lnk` through Windows' `IShellLink` and
@@ -1295,4 +1300,9 @@ query text or window titles. Shell icon retrieval must not block the GUI thread.
 WinLauncher starts in the tray without showing the search bar; `--show` opens it
 right away, and it also opens when no system tray is available. A second start for
 the same data directory shows the running launcher, unless it was started with
-`--background`, in which case it exits without changing the window.
+`--background`, in which case it exits without changing the window. `--settings
+PAGE` opens Settings at the page of that title, a plugin's included, ignoring case
+(an unknown title keeps the page shown, General in a new window), in a first start as in the
+running instance; `--restart` asks the running instance to restart as its tray's
+Restart does, and starts WinLauncher when none runs. Either second start exits at
+once.

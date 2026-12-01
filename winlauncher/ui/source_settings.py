@@ -48,7 +48,7 @@ from winlauncher.ui.plugin_sources import (
 )
 from winlauncher.ui.settings import _split_lines
 from winlauncher.ui.theme import colors
-from winlauncher.ui.widgets import Card, EntryList, Spinner, line_icon, pick_path
+from winlauncher.ui.widgets import Card, EntryTiles, Spinner, line_icon, pick_path
 
 SOURCE_EDITOR_HEIGHT = 72
 RESTART_NOW = "Restart now"
@@ -68,7 +68,7 @@ CHECK_RESULT_ICON_SIZE = 16
 
 @dataclass(frozen=True, slots=True)
 class _Row:
-    """One row of the list: an offer and the source offering it."""
+    """One tile of the grid: an offer and the source offering it."""
 
     source: Source
     offer: Offer
@@ -106,7 +106,7 @@ class SourceSection(QObject):
         self.show_sources()
 
     def _offers_card(self) -> Card:
-        self.list = EntryList("Available plugins")
+        self.list = EntryTiles("Available plugins")
         self.list.currentRowChanged.connect(self.show_selected)
         self.details = QLabel()
         self.details.setObjectName("rowDescription")
@@ -120,8 +120,8 @@ class SourceSection(QObject):
         card.add_block(
             "Available plugins",
             "Plugins of your sources below. Install one from a repository, or activate one "
-            "from a folder on this computer; it turns on at the next start. Set it up under "
-            "Plugin settings.",
+            "from a folder on this computer; it turns on at the next start. Set it up on its "
+            "page, listed below Plugins at the left.",
             self.list,
         )
         actions = _row(self.main_button, self.uninstall_button)
@@ -180,15 +180,15 @@ class SourceSection(QObject):
     # Showing ---------------------------------------------------------------------
 
     def show_sources(self) -> None:
-        """Rebuild the list from the watcher, keeping the selected plugin selected."""
+        """Rebuild the tiles from the watcher, keeping the selected plugin selected."""
         selected = self._selected()
         self.rows = [
             _Row(source, offer) for source in self.watcher.sources for offer in source.offers
         ]
         self.list.blockSignals(True)
-        self.list.clear_entries()
+        self.list.clear()
         for row in self.rows:
-            self.list.add_entry(_offer_icon(row.offer), self._row_text(row))
+            self.list.add_entry(_offer_icon(row.offer), self._row_text(row), _origin(row))
         keys = [row.key for row in self.rows]
         index = keys.index(selected.key) if selected is not None and selected.key in keys else 0
         self.list.setCurrentRow(index if self.rows else -1)
@@ -231,7 +231,7 @@ class SourceSection(QObject):
             self.main_button.setEnabled(False)
             return
         offer, idle = row.offer, not self.watcher.working
-        self.details.setText(_details(offer))
+        self.details.setText(_details(row))
         if offer.kind is SourceKind.LOCAL:
             self.main_button.setText("Deactivate" if self._is_active(offer) else "Activate")
             self.main_button.setEnabled(idle)
@@ -248,7 +248,7 @@ class SourceSection(QObject):
     def _row_text(self, row: _Row) -> str:
         offer = row.offer
         version = f"  {offer.version}" if offer.version else ""
-        return f"{offer.name}{version}\n{row.source.title}  ·  {self._state_text(offer)}"
+        return f"{offer.name}{version}\n{self._state_text(offer)}"
 
     def _state_text(self, offer: Offer) -> str:
         """The offer's state, and what changes at the next start."""
@@ -403,10 +403,18 @@ def _offer_icon(offer: Offer) -> QIcon:
     return icon if not icon.isNull() else line_icon("plug")
 
 
-def _details(offer: Offer) -> str:
-    """The description, the packages it needs, and why it cannot be installed if so."""
+def _origin(row: _Row) -> str:
+    """Which source offers it; a tile has no room for that, so its tooltip and details say it."""
+    return f"{row.offer.name} from {row.source.title}"
+
+
+def _details(row: _Row) -> str:
+    """Its source and description, the packages it needs, and why it cannot be installed."""
+    offer = row.offer
     manifest = offer.plugin.manifest
-    parts = [manifest.description] if manifest.description else []
+    parts = [_origin(row)]
+    if manifest.description:
+        parts.append(manifest.description)
     if manifest.requires:
         command = install_command(installation(checkout_root()), manifest.requires)
         parts.append(f"Needs Python packages, installed along with it:\n{command}")

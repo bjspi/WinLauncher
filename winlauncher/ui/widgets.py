@@ -33,6 +33,7 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QRegularExpressionValidator,
+    QResizeEvent,
     QShowEvent,
 )
 from PySide6.QtSvg import QSvgRenderer
@@ -47,9 +48,11 @@ from PySide6.QtWidgets import (
     QLayout,
     QLayoutItem,
     QLineEdit,
+    QListView,
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QStyledItemDelegate,
     QVBoxLayout,
     QWidget,
 )
@@ -86,8 +89,9 @@ DIALOG_BUTTON_MIN_WIDTH = 100
 ENTRY_ICON_SIZE = QSize(28, 28)
 HEADER_ICON_SIZE = 28  # The icon before a plugin card's title.
 ENTRY_ROW_HEIGHT = 44  # Two lines, such as a name and its state.
-ENTRY_VISIBLE_ROWS = 5  # More entries scroll.
-ENTRY_PEEK_ROW = 0.5  # The part of the next entry a scrolling list shows below them.
+# Room for a plugin's name and version; wider when the row has room, longer text is cut short.
+ENTRY_TILE_MIN_WIDTH = 180
+ENTRY_TILE_SPACING = 2  # Around each tile, so selected ones stay apart.
 
 
 def pick_path(parent: QWidget, title: str, filters: str | None = None) -> Path | None:
@@ -391,43 +395,76 @@ class Card(QFrame):
         self._layout.addWidget(widget)
 
 
-class EntryList(QListWidget):
-    """Two-line entries with an icon, such as plugins; as tall as its entries, up to a limit."""
+class _TileDelegate(QStyledItemDelegate):
+    """Gives every tile the width its grid chose, so the tiles fill each row."""
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self.width = ENTRY_TILE_MIN_WIDTH
+
+    def sizeHint(self, option, index) -> QSize:  # noqa: N802 - Qt override.
+        return QSize(self.width, ENTRY_ROW_HEIGHT)
+
+
+class EntryTiles(QListWidget):
+    """Two-line entries with an icon, such as plugins, as tiles that wrap into rows.
+
+    Side by side they take far less room than a list of the same entries. As many
+    tiles as fit their minimum width share a row and stretch to fill it. The
+    widget is as tall as its rows, so it never scrolls; the rows are known only
+    once Qt has laid out the tiles for the current width, which `updateGeometries`
+    follows.
+    """
 
     def __init__(self, accessible_name: str, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("itemList")
         self.setAccessibleName(accessible_name)
         self.setIconSize(ENTRY_ICON_SIZE)
-        self.setSpacing(1)
-        self.fit_height()
+        self.setViewMode(QListView.ViewMode.ListMode)  # The text beside the icon.
+        self.setFlow(QListView.Flow.LeftToRight)
+        self.setWrapping(True)
+        self.setResizeMode(QListView.ResizeMode.Adjust)
+        self.setMovement(QListView.Movement.Static)
+        self.setUniformItemSizes(True)
+        self.setSpacing(ENTRY_TILE_SPACING)
+        self.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # Sized by the delegate, not by item size hints: changing those would
+        # report a data change, which Settings takes for an edit.
+        self.tiles = _TileDelegate(self)
+        self.setItemDelegate(self.tiles)
+        self._fit_height()
 
-    def add_entry(self, icon: QIcon, text: str) -> None:
+    def add_entry(self, icon: QIcon, text: str, tooltip: str = "") -> None:
         item = QListWidgetItem(icon, text)
-        item.setSizeHint(QSize(0, ENTRY_ROW_HEIGHT))
+        item.setToolTip(tooltip)
         self.addItem(item)
-        self.fit_height()
 
-    def clear_entries(self) -> None:
-        self.clear()
-        self.fit_height()
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override.
+        """Share each row's width among as many tiles as fit their minimum width."""
+        room = event.size().width() - 2 * self.frameWidth() - ENTRY_TILE_SPACING
+        cell = ENTRY_TILE_MIN_WIDTH + 2 * ENTRY_TILE_SPACING
+        columns = max(1, room // cell)
+        width = max(ENTRY_TILE_MIN_WIDTH, room // columns - 2 * ENTRY_TILE_SPACING)
+        if width != self.tiles.width:
+            self.tiles.width = width
+            self.scheduleDelayedItemsLayout()
+        super().resizeEvent(event)
 
-    def fit_height(self) -> None:
-        """Room for every entry up to the limit, so a short list never scrolls.
+    def updateGeometries(self) -> None:  # noqa: N802 - Qt override.
+        super().updateGeometries()
+        self._fit_height()
 
-        A longer list also shows half of the next entry, so it is plain that more
-        follow. The frame comes from the style sheet, which applies only once the
-        list is shown; `showEvent` therefore measures again.
-        """
-        rows: float = max(1, self.count())
-        if rows > ENTRY_VISIBLE_ROWS:
-            rows = ENTRY_VISIBLE_ROWS + ENTRY_PEEK_ROW
-        row = ENTRY_ROW_HEIGHT + 2 * self.spacing()
-        self.setFixedHeight(round(rows * row) + 2 * self.frameWidth())
-
-    def showEvent(self, event: QShowEvent) -> None:
-        self.fit_height()
-        super().showEvent(event)
+    def _fit_height(self) -> None:
+        """Room for every row of tiles; an empty grid keeps the height of one."""
+        content = (
+            self.contentsSize().height()
+            if self.count()
+            else ENTRY_ROW_HEIGHT + 2 * ENTRY_TILE_SPACING
+        )
+        self.setFixedHeight(content + 2 * self.frameWidth())
 
 
 def section_title(text: str) -> QLabel:

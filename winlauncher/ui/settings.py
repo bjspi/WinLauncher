@@ -125,8 +125,8 @@ DIALOG_SIZE = QSize(920, 780)
 SCREEN_MARGIN = 40  # Kept free above and below the dialog.
 SIDEBAR_WIDTH = 228
 NAV_ICON_SIZE = 18
-NAV_INDENT = 18  # A plugin's page below Plugin settings in the page list.
-PLUGIN_SETTINGS = "Plugin settings"
+NAV_INDENT = 18  # A plugin's page below Plugins in the page list.
+PLUGINS = "Plugins"
 BRAND_ICON_SIZE = 32
 PAGE_MARGINS = (32, 26, 32, 24)  # Left, top, right, bottom around a page's cards.
 PAGE_SPACING = 10
@@ -558,7 +558,7 @@ class _PageSpec(NamedTuple):
     build: Callable[[], list[QWidget]]
     # Copies the page's fields into the settings; None for pages without fields.
     read: Callable[[Settings], Settings] | None = None
-    # The plugin of a page listed below Plugin settings, shown while that is chosen.
+    # The plugin of a page listed below Plugins, shown while that is chosen.
     plugin_id: str = ""
 
 
@@ -573,7 +573,7 @@ class _PageList(QListWidget):
 
 
 class _NavDelegate(QStyledItemDelegate):
-    """Indents the plugins' pages below Plugin settings and fades those turned off."""
+    """Indents the plugins' pages below Plugins and fades those turned off."""
 
     def __init__(self, specs: list[_PageSpec], plugin_on: Callable[[str], bool], parent: QWidget):
         super().__init__(parent)
@@ -799,16 +799,10 @@ class SettingsDialog(QDialog):
             [
                 _PageSpec(
                     "plug",
-                    "Plugins",
-                    "Chats and contacts from other programs as results: install them here.",
-                    lambda: self.plugin_pages.install_sections,
-                ),
-                _PageSpec(
-                    "gear",
-                    PLUGIN_SETTINGS,
-                    "What all plugins share. Each plugin's switch, keywords and options are on "
-                    "its own page below.",
-                    lambda: self.plugin_pages.settings_sections,
+                    PLUGINS,
+                    "Chats and contacts from other programs as results: install them here. "
+                    "Each plugin's switch, keywords and options are on its own page below.",
+                    lambda: self.plugin_pages.sections,
                 ),
                 *self._plugin_specs(),
             ]
@@ -918,7 +912,7 @@ class SettingsDialog(QDialog):
             self._show_plugin_rows(row)
 
     def _show_plugin_rows(self, row: int) -> None:
-        """List the plugins' pages while Plugin settings or one of them is shown.
+        """List the plugins' pages while Plugins or one of them is shown.
 
         During a click this waits until the button is released: rows hidden at
         the press would move the clicked row away, and the release would select
@@ -929,7 +923,7 @@ class SettingsDialog(QDialog):
             return
         self._plugin_rows_waiting = False
         spec = self._specs[row]
-        shown = bool(spec.plugin_id) or spec.title == PLUGIN_SETTINGS
+        shown = bool(spec.plugin_id) or spec.title == PLUGINS
         removed = self._plugin_pages.removed if self._plugin_pages is not None else set()
         for index, other in enumerate(self._specs):
             if other.plugin_id:
@@ -982,7 +976,7 @@ class SettingsDialog(QDialog):
         entries = []
         for row, spec in enumerate(self._specs):
             # A plugin's page is found by its card's header, named like the page.
-            place = PLUGIN_SETTINGS if spec.plugin_id else spec.title
+            place = PLUGINS if spec.plugin_id else spec.title
             if not spec.plugin_id:
                 entries.append(SettingEntry(row, place, spec.title, spec.subtitle))
             content = self.pages.widget(row).widget()
@@ -1053,7 +1047,7 @@ class SettingsDialog(QDialog):
         row = self.nav.currentRow()
         self._show_plugin_rows(row)
         if self.nav.item(row).isHidden():  # The copy shown was removed.
-            self.nav.setCurrentRow(self._row(PLUGIN_SETTINGS))
+            self.nav.setCurrentRow(self._row(PLUGINS))
 
     # Frame ----------------------------------------------------------------------
 
@@ -1369,10 +1363,15 @@ class SettingsDialog(QDialog):
             current = self.priorities.toPlainText().rstrip("\n")
             self.priorities.setPlainText(f"{current}\n{line}" if current else line)
 
+    def current_page(self) -> str:
+        """The title of the page shown, such as Plugins or a plugin's name."""
+        item = self.nav.currentItem()
+        return item.text() if item is not None else ""
+
     def show_page(self, title: str) -> None:
-        """Open the page with this title, such as Search folders."""
+        """Open the page with this title, such as Search folders, in any case."""
         for row in range(self.nav.count()):
-            if self.nav.item(row).text() == title:
+            if self.nav.item(row).text().casefold() == title.casefold():
                 self.nav.setCurrentRow(row)
                 return
 
