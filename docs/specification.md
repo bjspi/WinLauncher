@@ -329,7 +329,13 @@ Leading absolute paths (drive paths and UNC shares), `%VARIABLE%`, `shell:` (in
 any case) and `~`/`~/`/`~\` enter direct path navigation, even outside indexed
 roots. The whole trimmed input is one path, including spaces and any text that
 would otherwise be a filter; no quotes are required. One pair of quotes enclosing
-an absolute path, as Explorer's "Copy as path" produces, is removed. For a
+an absolute path, as Explorer's "Copy as path" produces, is removed. A `file:`
+URI (`file:///D:/My%20Files/`, `file://server/share/`, also `file://localhost/…`
+and `C|`) navigates to its decoded drive or UNC path. A drive letter without its
+colon followed by a separator (`D/Projects/x`, `d\Work`), as some tools print
+paths, navigates like `D:/Projects/x` when Windows has that drive at the moment
+(asked without touching the drive); otherwise it stays a folder search such as
+`a/b`. For a
 catalog search
 with terms and filters, use `in:"D:\Work" report` instead of `D:\Work\ report`.
 Drive-relative paths (`C:Work`), root-relative paths (`\Work`), incomplete UNC
@@ -485,7 +491,9 @@ modifier combinations, menus, drag/move operations and injected input pass throu
 character is queued to the launcher. Subsequent text is entered into the focused
 Qt query field. Virtual shell folders and ambiguous tabs are not intercepted.
 After a dead key, the next key is left to Explorer, so accented type-ahead remains
-Explorer's. IME composition needs target-system validation.
+Explorer's. For two seconds after Ctrl+Shift+N, typed keys are left to Explorer
+as well: they name the new folder once Explorer opens its name for editing.
+IME composition needs target-system validation.
 
 Quick Switch (setting `quick_switch`, on by default) extends Explorer typing to the
 common Open and Save dialogs: a `#32770` dialog that hosts a `SHELLDLL_DefView`
@@ -611,8 +619,13 @@ footer hint says so for folder rows. A search within the chip works like the
 Explorer bar's: live direct entries first, then catalog matches from subfolders,
 with locations relative to the folder, so a folder outside the indexed roots
 still lists its contents. Shift+Tab moves the chip to the parent folder, and
-Backspace in the empty field or a click on the chip removes it. On other rows,
-without a chip, and in the Explorer bar, these keys keep their usual meaning.
+Backspace in the empty field or a click on the chip removes it. On other rows and
+without a chip, these keys keep their usual meaning. The Explorer bar's chip is its
+Explorer folder: Tab on a folder row searches inside that folder the same way, Tab
+on other rows does nothing rather than focus the chip, and Shift+Tab and Backspace
+in the empty field go back no further than the Explorer folder (or, in a file
+dialog's bar, than searching everywhere); a click on the chip still searches
+everywhere.
 Every newly shown launcher starts without a chip; returning from Exclude keeps it.
 
 Typing in Explorer opens a smaller one-line variant docked to the bottom right of

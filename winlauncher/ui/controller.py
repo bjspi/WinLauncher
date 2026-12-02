@@ -394,7 +394,7 @@ class LauncherController(QObject):
         if (
             self.window.isVisible()
             and self.window.explorer_mode
-            and self.window.scope == scope
+            and self.window.result_scope == scope
             and self.window.explorer_view == typing.view
             and self.window.view_kind is typing.kind
         ):
@@ -602,7 +602,8 @@ class LauncherController(QObject):
 
     def _explorer_target(self) -> ExplorerTarget | None:
         """The Explorer tab the bar belongs to, if the search started in Explorer."""
-        view, scope = self.window.explorer_view, self.window.scope
+        # The Explorer folder, also while Tab searches one of its subfolders.
+        view, scope = self.window.explorer_view, self.window.result_scope
         if view is None or not scope or self.window.view_kind is not ViewKind.EXPLORER:
             return None
         return ExplorerTarget(*view, scope)

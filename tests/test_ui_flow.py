@@ -1543,6 +1543,41 @@ class UiFlowTest(unittest.TestCase):
         self.assertIsNone(self.window.result_scope)
         self.assertFalse(self.window.clear_scope.isVisible())
 
+    def test_tab_in_the_explorer_bar_searches_inside_and_returns_to_the_explorer_folder(self):
+        self.window.hide()
+        nested = self.root / "toolbox-cars" / "Fabia"
+        nested.mkdir(parents=True)
+        (nested / "contract.pdf").touch()
+        intent = ExplorerTyping("toolbox", self.root, (0, 0, 1000, 800), (11, 22))
+        self.controller._search_from_explorer(intent)
+        self.controller.search.run()
+        self.tasks.finish(TaskCategory.SEARCH)
+        self.assertEqual(self.window.selected_hit().item.path, nested.parent)
+        QTest.keyClick(self.window.query, Qt.Key.Key_Tab)
+        self.assertEqual((self.window.scope, self.window.query.text()), (nested.parent, ""))
+        self.window.query.setText("fab")
+        self.controller.search.run()
+        self.tasks.finish(TaskCategory.SEARCH)
+        QTest.keyClick(self.window.query, Qt.Key.Key_Tab)
+        self.assertEqual(self.window.scope, nested)
+        self.controller.search.run()
+        self.tasks.finish(TaskCategory.SEARCH)
+        self.assertEqual(self.window.selected_hit().item.path, nested / "contract.pdf")
+        # Explorer still shows its own folder: selecting and opening act on that tab.
+        self.assertEqual(self.controller._explorer_target(), ExplorerTarget(11, 22, self.root))
+        QTest.keyClick(self.window.query, Qt.Key.Key_Tab)  # A file: the chip takes no focus.
+        self.assertEqual(self.window.scope, nested)
+        self.assertFalse(self.window.clear_scope.hasFocus())
+        for expected in (nested.parent, self.root, self.root):  # Never above Explorer's folder.
+            QTest.keyClick(self.window.query, Qt.Key.Key_Backtab, Qt.KeyboardModifier.ShiftModifier)
+            self.assertEqual(self.window.scope, expected)
+        self.window._search_inside(nested)
+        QTest.keyClick(self.window.query, Qt.Key.Key_Backspace)
+        self.assertEqual(self.window.scope, self.root)
+        self.assertTrue(self.window.explorer_mode)
+        self.assertEqual(self.window.result_scope, self.root)
+        self.assertTrue(self.controller.search.current_query().explorer)
+
     def test_explorer_typing_opens_live_folder_in_original_window_on_one_click(self):
         self.window.hide()
         folder = self.root / "toolbox-cli"

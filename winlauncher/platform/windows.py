@@ -51,6 +51,7 @@ VK_MENU = 0x12
 VK_CAPITAL = 0x14
 VK_SPACE = 0x20
 VK_G = 0x47
+VK_N = 0x4E
 VK_LWIN = 0x5B
 VK_RWIN = 0x5C
 VK_LSHIFT = 0xA0
@@ -334,6 +335,13 @@ def only_ctrl_held() -> bool:
     if not is_key_down(VK_CONTROL):
         return False
     return not any(is_key_down(key) for key in (VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN))
+
+
+def only_ctrl_shift_held() -> bool:
+    """Ctrl and Shift are down without Alt (which includes AltGr) or a Windows key."""
+    if not (is_key_down(VK_CONTROL) and is_key_down(VK_SHIFT)):
+        return False
+    return not any(is_key_down(key) for key in (VK_MENU, VK_LWIN, VK_RWIN))
 
 
 def descendants(hwnd: int) -> list[int]:

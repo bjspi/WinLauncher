@@ -21,9 +21,12 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
+import win32api
+
 from winlauncher.catalog.model import path_key
 
 DRIVE_PROBE_TIMEOUT_S = 2.0
+_DRIVE_LETTERS = 26
 FILE_ATTRIBUTE_OFFLINE = 0x0000_1000
 FILE_ATTRIBUTE_RECALL_ON_OPEN = 0x0004_0000
 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS = 0x0040_0000
@@ -101,6 +104,12 @@ _DRIVES = DriveProbe(DRIVE_PROBE_TIMEOUT_S)
 def drive_state(path: Path) -> DriveState:
     """Whether the drive or share holding `path` answers; waits at most a moment."""
     return _DRIVES.state(path)
+
+
+def has_drive_letter(letter: str) -> bool:
+    """Whether Windows has a drive with this letter now; no drive is asked, so it never blocks."""
+    index = ord(letter.upper()) - ord("A")
+    return 0 <= index < _DRIVE_LETTERS and bool(win32api.GetLogicalDrives() >> index & 1)
 
 
 def require_drive(path: Path) -> None:

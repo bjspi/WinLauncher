@@ -7,6 +7,7 @@ every action queued behind it.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,6 +15,8 @@ from winlauncher.catalog import storage
 from winlauncher.catalog.store import CatalogStore
 from winlauncher.commands import MenuCommand
 from winlauncher.platform import shell
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,8 +46,12 @@ class ItemActions:
             from winlauncher.platform.explorer import navigate_to
 
             navigate_to(path, explorer.window, explorer.tab, explorer.folder)
+            logger.info(
+                "Explorer tab navigated: folder=%s explorer_folder=%s", path, explorer.folder
+            )
         else:
             shell.open_path(path)
+            logger.info("Opened: path=%s", path)
         # Only successful shell invocations count as usage.
         self.store.record_launch(path, query_key)
 
@@ -93,10 +100,13 @@ class ItemActions:
     def select_in_explorer(self, path: Path, explorer: ExplorerTarget) -> None:
         """Select `path`, or the subfolder that contains it, in the Explorer tab."""
         entry = explorer.entry_for(path)
-        if entry is not None:
-            from winlauncher.platform.explorer import select_item
+        if entry is None:
+            logger.info("Explorer selection: %s is outside %s", path, explorer.folder)
+            return
+        from winlauncher.platform.explorer import select_item
 
-            select_item(entry, explorer.window, explorer.tab, explorer.folder)
+        select_item(entry, explorer.window, explorer.tab, explorer.folder)
+        logger.info("Explorer selected: entry=%s result=%s", entry, path)
 
     def run_command(self, command: MenuCommand, path: Path) -> None:
         """Run a context-menu command in `path`, or in its folder for a file."""

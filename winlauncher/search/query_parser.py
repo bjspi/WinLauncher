@@ -3,8 +3,8 @@
 Tokens are separated by whitespace; double quotes group words, and a quoted term
 matches only as contiguous text. Backslashes and apostrophes are literal, so
 Windows paths and names like "mom's" survive. A token `key:value` is a filter
-only when `key` is a known filter name. Input that starts with an absolute path,
-`%`, `shell:` or the home shortcut `~` is one path for direct navigation instead (see
+only when `key` is a known filter name. Input that starts with an absolute path
+(also as a `file:` URI or `D/Work`), `%`, `shell:` or the home shortcut `~` is one path for direct navigation instead (see
 `_navigation_target`). A leading `!` or `-` excludes, and a trailing separator
 within a search (`reports\\`, `D:\\Work\\`) names a folder.
 """
@@ -22,7 +22,9 @@ from fractions import Fraction
 from math import ceil, floor
 from pathlib import Path, PureWindowsPath
 from typing import TypeVar
+from urllib.parse import unquote
 
+from winlauncher.catalog import storage
 from winlauncher.catalog.model import (
     FOLDER_SEPARATORS,
     ItemKind,
@@ -70,6 +72,11 @@ _HOME_SHORTCUT = "~"
 _NAVIGATION_PREFIXES = ("%", "~/", "~\\")
 # Win32 device namespaces (`\\.\pipe\`, `\\?\C:\`) are absolute but no user paths.
 _DEVICE_PREFIXES = ("\\\\.\\", "\\\\?\\", "//./", "//?/")
+_FILE_SCHEME = "file:"
+_LOCAL_HOST = "\\\\localhost"
+# `C:` or the older `C|` that opens the path of a `file:` URI.
+_URI_DRIVE = re.compile(r"([A-Za-z])[:|](?=\\|$)")
+_DRIVE_WITHOUT_COLON = re.compile(r"[A-Za-z][\\/]")
 _QUOTE = '"'
 # Whitespace separates tokens except inside double quotes; an open quote runs to the end.
 _TOKEN = re.compile(r'(?:"[^"]*"?|[^ \t\r\n"])+')
@@ -180,18 +187,47 @@ def _navigation_target(text: str) -> str | None:
 
     The whole trimmed input is one path, spaces and filter-like text included, when
     it starts with `%` or `shell:` (in any case), is `~` or starts with `~/`, or is
-    an absolute drive or UNC path. One pair of quotes around an absolute path is removed, as Explorer's
-    "Copy as path" adds them. Purely syntactic: the filesystem is not touched.
+    an absolute path as `_absolute_path` reads it, which also turns a `file:` URI
+    or `D/Work` into a drive or UNC path. One pair of quotes around an absolute path
+    is removed, as Explorer's "Copy as path" adds them. The filesystem is not touched.
     """
     stripped = text.strip()
     unquoted = _without_enclosing_quotes(stripped)
-    if unquoted is not None and _is_absolute_path(unquoted):
-        return unquoted
+    if unquoted is not None and (path := _absolute_path(unquoted)) is not None:
+        return path
     if stripped == _HOME_SHORTCUT or stripped.startswith(_NAVIGATION_PREFIXES):
         return stripped
     if is_shell_folder_path(stripped):
         return stripped
-    return stripped if _is_absolute_path(stripped) else None
+    return _absolute_path(stripped)
+
+
+def _absolute_path(text: str) -> str | None:
+    """`text` as an absolute drive or UNC path, or None.
+
+    Also read as one: a `file:` URI, as dragged from a browser or editor, and a
+    drive letter without its colon (`D/Work`, as some tools print paths) when
+    Windows has that drive.
+    """
+    if text[: len(_FILE_SCHEME)].casefold() == _FILE_SCHEME:
+        text = _file_uri_path(text[len(_FILE_SCHEME) :])
+    elif _DRIVE_WITHOUT_COLON.match(text) and storage.has_drive_letter(text[0]):
+        text = f"{text[0]}:{text[1:]}"
+    return text if _is_absolute_path(text) else None
+
+
+def _file_uri_path(rest: str) -> str:
+    r"""The path of a `file:` URI after its scheme: `///C:/My%20Files` as `C:\My Files`,
+    `//server/share` (or `////server/share`) as `\\server\share`.
+    """
+    rest = unquote(rest).replace("/", "\\")
+    if rest.casefold().startswith(_LOCAL_HOST + "\\"):
+        rest = rest[len(_LOCAL_HOST) :]
+    body = rest.lstrip("\\")
+    if drive := _URI_DRIVE.match(body):
+        return drive[1] + ":" + (body[drive.end() :] or "\\")
+    slashes = len(rest) - len(body)
+    return "\\\\" + body if slashes == 2 or slashes >= 4 else body
 
 
 def _without_enclosing_quotes(text: str) -> str | None:

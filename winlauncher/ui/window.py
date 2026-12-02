@@ -1029,15 +1029,16 @@ class LauncherWindow(QWidget):
         """Tab searches inside the selected folder, Shift+Tab inside the chip's parent
         and Backspace in the empty field everywhere again.
 
-        Only the launcher bar does this; the Explorer bar's folder is the Explorer
-        window's. Without a folder to act on, the keys keep their usual meaning.
+        The Explorer bar's chip is its Explorer folder: Tab never moves the focus to
+        it, and Shift+Tab and Backspace return no further than that folder. Elsewhere,
+        without a folder to act on, the keys keep their usual meaning.
         """
-        if self.explorer_mode:
-            return False
         key = event.key()
         modifiers = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
         if key == Qt.Key.Key_Tab and modifiers == Qt.KeyboardModifier.NoModifier:
-            return self._search_inside(self._selected_folder())
+            return self._search_inside(self._selected_folder()) or self.explorer_mode
+        if self.explorer_mode:
+            return self._explorer_folder_key(key)
         if self.scope is None:
             return False
         if key == Qt.Key.Key_Backtab:
@@ -1046,6 +1047,31 @@ class LauncherWindow(QWidget):
             self.set_scope(None)
             return True
         return False
+
+    def _explorer_folder_key(self, key: int) -> bool:
+        """Shift+Tab moves a Tab scope up and Backspace in the empty field ends it,
+        both stopping at the Explorer folder (none for a file dialog's bar)."""
+        home = self.result_scope
+        if key == Qt.Key.Key_Backtab:
+            if self.scope is not None and self.scope != home:
+                parent = self.scope.parent
+                inside = home is None or (parent != home and parent.is_relative_to(home))
+                self._replace_query("")
+                self._show_explorer_scope(parent if inside else home)
+            return True  # The chip of the Explorer folder takes no focus either.
+        if key == Qt.Key.Key_Backspace and not self.query.text() and self.scope != home:
+            self._show_explorer_scope(home)
+            return True
+        return False
+
+    def _show_explorer_scope(self, folder: Path | None) -> None:
+        """Search the Explorer bar in `folder` without leaving the Explorer folder's session."""
+        logger.info(
+            "Explorer bar searches inside: %s explorer_folder=%s", folder, self.result_scope
+        )
+        self._show_scope(folder)
+        self.query_changed.emit()
+        self.query.setFocus()
 
     def _selected_folder(self) -> Path | None:
         row = self.selected_row()
@@ -1060,6 +1086,10 @@ class LauncherWindow(QWidget):
             return False
         self._replace_query("")
         self.set_scope(folder)
+        if self.explorer_mode:
+            logger.info(
+                "Explorer bar searches inside: %s explorer_folder=%s", folder, self.result_scope
+            )
         return True
 
     def _command_key(self, event: QKeyEvent) -> bool:

@@ -33,6 +33,7 @@ from winlauncher.platform.windows import (
     MOD_NOREPEAT,
     PM_NOREMOVE,
     VK_G,
+    VK_N,
     VK_SPACE,
     WH_KEYBOARD_LL,
     WM_HOTKEY,
@@ -44,6 +45,7 @@ from winlauncher.platform.windows import (
     foreground_file_dialog,
     kernel32,
     only_ctrl_held,
+    only_ctrl_shift_held,
     typed_key,
     user32,
     window_rect,
@@ -51,6 +53,9 @@ from winlauncher.platform.windows import (
 
 logger = logging.getLogger(__name__)
 HOTKEY_ID = 1
+# After Ctrl+Shift+N, Explorer takes a moment to create the folder and open its name
+# for editing; keys typed meanwhile belong to that name, not to a search.
+NEW_FOLDER_GRACE_S = 2.0
 
 
 class KeyboardListener(threading.Thread):
@@ -74,6 +79,7 @@ class KeyboardListener(threading.Thread):
         self._hotkey_registered = False
         self._swallowed_keys: set[int] = set()
         self._dead_key_pending = False
+        self._typing_paused_until = 0.0
         self._callback = HOOKPROC(self._on_key)  # Keep a reference while hooked.
         self._stop_event = threading.Event()
 
@@ -164,6 +170,8 @@ class KeyboardListener(threading.Thread):
             self.events.put(ShowRequested(source="double_ctrl"))
         if not pressed:
             return self._release_swallowed_key(data.vkCode)
+        if data.vkCode == VK_N and only_ctrl_shift_held():
+            self._typing_paused_until = time.monotonic() + NEW_FOLDER_GRACE_S
         return self._capture_folder_jump(data) or self._capture_explorer_typing(data)
 
     def _release_swallowed_key(self, key: int) -> bool:
@@ -191,6 +199,8 @@ class KeyboardListener(threading.Thread):
         context = self.tracker.context
         if context is None or not self._types_into(context.kind):
             return False
+        if time.monotonic() < self._typing_paused_until:
+            return False  # A new folder's name is about to be edited.
         if self._focused_view(context.kind) != (context.hwnd, context.tab):
             return False
         if self._dead_key_pending:

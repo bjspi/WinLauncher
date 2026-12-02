@@ -6,7 +6,9 @@ from __future__ import annotations
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
+from winlauncher.catalog import storage
 from winlauncher.search.query_parser import (
     DAYS_IN_RECENT_MONTH,
     DAYS_IN_RECENT_WEEK,
@@ -256,6 +258,39 @@ class FolderShorthandTest(unittest.TestCase):
         for text in ("\\\\.\\pipe\\", r"\\?\C:\Work", "//./pipe/"):
             with self.subTest(text=text):
                 self.assertIsNone(parse_query(text).navigation)
+
+    def test_file_uris_navigate_to_their_path(self) -> None:
+        for text, target in (
+            ("file:///C:/Work/My%20Report.pdf", r"C:\Work\My Report.pdf"),
+            ("FILE:///d:/Work/", "d:\\Work\\"),
+            ("file:/C:/Work", r"C:\Work"),
+            ("file:///C|/Work", r"C:\Work"),
+            ("file:///C:", "C:\\"),
+            ("file://localhost/C:/Work", r"C:\Work"),
+            ("file://server/share/a%20b", r"\\server\share\a b"),
+            ("file:////server/share/", "\\\\server\\share\\"),
+            ('"file:///C:/Work Projects/x"', r"C:\Work Projects\x"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(parse_query(text).navigation, target)
+                self.assertEqual(query_spans(text), ())
+        for text in ("file:report", "file://server", "file:///Work", "file:///./pipe/x"):
+            with self.subTest(text=text):
+                self.assertIsNone(parse_query(text).navigation)
+
+    def test_drive_letter_without_colon_navigates_when_the_drive_exists(self) -> None:
+        with patch.object(storage, "has_drive_letter", side_effect=lambda letter: letter in "Dd"):
+            for text, target in (
+                ("D/Projects/Python", "D:/Projects/Python"),
+                (r"d\Work\ report", r"d:\Work\ report"),
+                ("D/", "D:/"),
+            ):
+                with self.subTest(text=text):
+                    self.assertEqual(parse_query(text).navigation, target)
+            for text in ("a/b c", "D", "Dx/y", "report D/Work/"):
+                with self.subTest(text=text):
+                    self.assertIsNone(parse_query(text).navigation)
+            self.assertEqual(parse_query("a/b c").folder_parts, ("a",))
 
 
 class ExclusionTest(unittest.TestCase):

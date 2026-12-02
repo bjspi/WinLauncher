@@ -273,6 +273,29 @@ class KeyboardQuickSwitchTest(TemporaryFolderTest):
             expected = ExplorerTyping("r", self.root, (0, 0, 9, 9), (5, 6), ViewKind.FILE_DIALOG)
             self.assertEqual(self.events(listener), [expected] if captured else [])
 
+    def test_typing_right_after_ctrl_shift_n_names_the_new_folder(self):
+        from winlauncher.platform import keyboard
+        from winlauncher.platform.explorer import ExplorerContext
+        from winlauncher.platform.windows import VK_N, TypedKey
+
+        listener = self.listener()
+        listener.tracker.context = ExplorerContext(5, 6, self.root)
+        now = [100.0]
+        with (
+            patch.object(keyboard.time, "monotonic", side_effect=lambda: now[0]),
+            patch.object(keyboard, "explorer_file_view", return_value=(5, 6)),
+            patch.object(keyboard, "typed_key", return_value=TypedKey("r")),
+            patch.object(keyboard, "window_rect", return_value=(0, 0, 9, 9)),
+        ):
+            with patch.object(keyboard, "only_ctrl_shift_held", return_value=True):
+                self.assertFalse(self.press(listener, VK_N, ctrl_only=False))
+            now[0] += keyboard.NEW_FOLDER_GRACE_S - 0.1
+            self.assertFalse(self.press(listener, ord("R"), ctrl_only=False))
+            now[0] += 0.2
+            self.assertTrue(self.press(listener, ord("R"), ctrl_only=False))
+        expected = ExplorerTyping("r", self.root, (0, 0, 9, 9), (5, 6), ViewKind.EXPLORER)
+        self.assertEqual(self.events(listener), [expected])
+
     def test_tracker_rereads_the_last_explorer_folder_while_a_dialog_is_in_front(self):
         from winlauncher.platform import explorer
         from winlauncher.platform.explorer import ExplorerContext, ExplorerTracker
