@@ -92,7 +92,7 @@ and replaces it, and your settings and catalog stay. You can
 a `winlauncher` command that starts without a console window:
 
 ```powershell
-pipx install "winlauncher[rust] @ git+https://github.com/bjspi/WinLauncher.git@v0.24.0"
+pipx install "winlauncher[rust] @ git+https://github.com/bjspi/WinLauncher.git@v0.24.1"
 winlauncher --show
 ```
 
@@ -217,6 +217,12 @@ until enabled, and stay out of the normal launcher and Open/Save dialogs.
 `Cla` finds **Open in Claude Code**, while `cud` does not. Tool titles and search
 keywords match contiguous text, ignoring case and accents. Turn this option on
 to allow loose letter matches for tools; file matching keeps its own behavior.
+
+Typing in a folder outside your search folders lists its own entries and looks
+for matches in its subfolders, up to 20,000 entries. On a network share or mapped
+drive it lists only the folder itself, so a large share is not scanned; turn on
+**Subfolders on network drives** on the same page to search its subfolders, too.
+Network folders you add as search folders are indexed as usual.
 
 <img src="docs/images/explorer-tools.png" width="440" alt="Windows Terminal, Claude Code and Codex as tools in an Explorer folder search">
 

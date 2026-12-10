@@ -823,6 +823,37 @@ class BusinessRulesTest(unittest.TestCase):
             }
         self.assertEqual(current, previous)
 
+    def test_an_explorer_folder_outside_the_sources_is_scanned_only_so_far(self):
+        for index in range(30):
+            self.file(f"outside/{index:02d}/report-{index:02d}.txt")
+        docs = self.file("outside/docs/kept.txt")
+        settings = replace(self.settings, roots=(str(docs.parent),))
+        self.indexer.scan(settings)
+        with patch("winlauncher.catalog.indexer.OUTSIDE_SCOPE_ENTRY_LIMIT", 10):
+            report = self.indexer.scan(settings, scope=self.root / "outside")
+        self.assertFalse(report.cancelled)
+        self.assertEqual(report.entries, 10)
+        # The search folder inside, which the scan may not have reached, keeps its rows.
+        self.assertEqual([hit.item.path for hit in self.hits("kept", settings)], [docs])
+
+    def test_an_explorer_folder_on_the_network_is_not_scanned_unless_allowed(self):
+        self.file("share/sub/report.txt")
+        scope = self.root / "share"
+        settings = replace(self.settings, roots=())
+        with patch("winlauncher.catalog.storage.is_network_path", return_value=True):
+            self.indexer.scan(settings, scope=scope)
+            self.assertFalse(self.hits("report", settings))
+            self.indexer.scan(replace(settings, explorer_scan_network=True), scope=scope)
+            self.assertTrue(self.hits("report", settings))
+
+    def test_a_search_folder_on_the_network_is_still_repaired(self):
+        self.file("sub/report.txt")
+        self.scan()
+        self.file("sub/later.txt")
+        with patch("winlauncher.catalog.storage.is_network_path", return_value=True):
+            self.scan(scope=self.root / "sub")
+        self.assertTrue(self.hits("later"))
+
     @unittest.skipUnless(os.name == "nt", "Windows directory junctions")
     def test_explicit_junction_root_is_followed_but_nested_junctions_are_not(self):
         import _winapi

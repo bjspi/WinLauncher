@@ -14,6 +14,7 @@ snapshot while readable siblings are still refreshed.
 
 from __future__ import annotations
 
+import logging
 import os
 import stat
 import threading
@@ -43,6 +44,11 @@ APP_SUFFIXES = frozenset({".exe", ".lnk", ".url", ".appref-ms"})
 IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003  # Junctions.
 IO_REPARSE_TAG_SYMLINK = 0xA000000C
 SCAN_BATCH_SIZE = 500
+# An Explorer folder outside every search folder, such as C:\\ or a large share, is
+# scanned for matches in its subfolders up to this many entries, then left as it is.
+OUTSIDE_SCOPE_ENTRY_LIMIT = 20_000
+
+logger = logging.getLogger(__name__)
 
 ProgressCallback = Callable[[int], None]
 
@@ -232,9 +238,11 @@ class _ScanSession:
         nested_source_keys: frozenset[str] = frozenset(),
         *,
         keep_nested_rows: bool = True,
+        entry_limit: int | None = None,
     ):
         self.rules = _EntryRules(settings)
         self.rows = rows
+        self.entry_limit = entry_limit
         self.outcome = _ScanOutcome()
         self.cancel = cancel
         self.nested_source_keys = nested_source_keys
@@ -246,6 +254,11 @@ class _ScanSession:
     @property
     def cancelled(self) -> bool:
         return self.cancel.is_set()
+
+    @property
+    def full(self) -> bool:
+        """Whether the scan staged as many entries as it may; it then publishes them."""
+        return self.entry_limit is not None and self.rows.count >= self.entry_limit
 
     def report(self, *, cancelled: bool) -> ScanReport:
         return self.outcome.report(self.rows.count, cancelled=cancelled)
@@ -264,7 +277,7 @@ class _ScanSession:
         if self._inside_project(root, source):
             return  # A folder of a project's top level: listed, its contents are not.
         pending = [root]
-        while pending and not self.cancelled:
+        while pending and not self.cancelled and not self.full:
             folder = pending.pop()
             if source.descends_into(folder):
                 pending.extend(self._scan_folder(folder, source))
@@ -325,7 +338,7 @@ class _ScanSession:
         try:
             with long_paths.scandir(folder) as entries:
                 for entry in entries:
-                    if self.cancelled:
+                    if self.cancelled or self.full:
                         break
                     project = project or is_project_marker(entry.name)
                     subfolder = self._visit(entry, source)
@@ -507,14 +520,31 @@ class CatalogIndexer:
         cancel: threading.Event,
         progress: ProgressCallback | None,
     ) -> ScanReport:
+        """Repair `scope` inside a source, or look into an Explorer folder outside them.
+
+        Outside every source only so much is scanned: a share or mapped drive not at
+        all unless `explorer_scan_network` allows it, any other folder up to
+        `OUTSIDE_SCOPE_ENTRY_LIMIT` entries. The next full scan drops those rows.
+        """
+        owner = owning_source(scope, sources)
+        configured = owner in sources
+        if not configured and not settings.explorer_scan_network and storage.is_network_path(scope):
+            logger.info("Explorer folder on the network not scanned: %s", scope)
+            return ScanReport(entries=0, skipped=0, errors=(), elapsed=0.0)
         nested_source_keys = frozenset(path_key(source.root) for source in sources)
+        limit = None if configured else OUTSIDE_SCOPE_ENTRY_LIMIT
         with self.store.snapshot() as connection:
             rows = _StagedRows(self.store, connection, progress)
-            session = _ScanSession(settings, rows, cancel, nested_source_keys)
-            owner = owning_source(scope, sources)
-            session.scan_tree(scope, owner, configured=owner in sources)
+            session = _ScanSession(settings, rows, cancel, nested_source_keys, entry_limit=limit)
+            session.scan_tree(scope, owner, configured=configured)
             if session.cancelled:
                 return session.report(cancelled=True)
+            if session.full:
+                logger.info("Explorer folder scan stopped after %d entries: %s", limit, scope)
+                # Search folders inside that the scan did not reach keep their rows.
+                for source in sources:
+                    if is_within(source.root, scope):
+                        session.outcome.retain(source.root)
             session.finish_staging()
             self.store.publish_subtree(connection, scope)
         return session.report(cancelled=False)

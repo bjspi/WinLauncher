@@ -69,6 +69,14 @@ class DeadServerTest(unittest.TestCase):
         self.assertFalse(icons._reads_locally(str(SHARE_FILE.with_name("tool.exe"))))
 
 
+class NetworkPathTest(unittest.TestCase):
+    def test_shares_and_mapped_drives_are_network_paths_local_folders_are_not(self) -> None:
+        self.assertTrue(storage.is_network_path(SHARE_FILE))
+        self.assertFalse(storage.is_network_path(Path(tempfile.gettempdir())))
+        with patch.object(storage.win32file, "GetDriveType", return_value=4):  # DRIVE_REMOTE
+            self.assertTrue(storage.is_network_path(Path(r"Z:\Reports")))
+
+
 class CloudPlaceholderTest(unittest.TestCase):
     def test_online_only_files_keep_their_own_icon_unread(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

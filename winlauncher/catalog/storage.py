@@ -22,6 +22,7 @@ from enum import StrEnum
 from pathlib import Path
 
 import win32api
+import win32file
 
 from winlauncher.catalog.model import path_key
 
@@ -110,6 +111,14 @@ def has_drive_letter(letter: str) -> bool:
     """Whether Windows has a drive with this letter now; no drive is asked, so it never blocks."""
     index = ord(letter.upper()) - ord("A")
     return 0 <= index < _DRIVE_LETTERS and bool(win32api.GetLogicalDrives() >> index & 1)
+
+
+def is_network_path(path: Path) -> bool:
+    """Whether `path` lies on a share or a mapped network drive; no server is asked."""
+    anchor = path.anchor
+    if anchor.startswith("\\\\"):
+        return True
+    return bool(anchor) and win32file.GetDriveType(anchor) == win32file.DRIVE_REMOTE
 
 
 def require_drive(path: Path) -> None:

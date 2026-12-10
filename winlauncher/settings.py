@@ -183,6 +183,9 @@ class Settings:
     explorer_typing: bool = True
     explorer_tools_first: bool = True
     explorer_tools_fuzzy: bool = False
+    # Subfolders of an Explorer folder on a share or mapped drive outside every search
+    # folder are scanned only when this is on; its direct entries are always listed.
+    explorer_scan_network: bool = False
     # Open and Save dialogs: typing searches their folder, Ctrl+G shows Explorer's folder.
     quick_switch: bool = True
     double_ctrl_ms: int = DEFAULT_DOUBLE_CTRL_MS

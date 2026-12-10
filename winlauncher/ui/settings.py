@@ -1484,6 +1484,8 @@ class SettingsDialog(QDialog):
         )
         self.explorer_tools_fuzzy = ToggleSwitch("Fuzzy matching for tools")
         self.explorer_tools_fuzzy.setChecked(settings.explorer_tools_fuzzy)
+        self.explorer_scan_network = ToggleSwitch("Search subfolders of network folders")
+        self.explorer_scan_network.setChecked(settings.explorer_scan_network)
         self.quick_switch = ToggleSwitch("Quick Switch in Open and Save dialogs")
         self.quick_switch.setChecked(settings.quick_switch)
         self.quick_switch.setToolTip(
@@ -1514,6 +1516,13 @@ class SettingsDialog(QDialog):
             "Allow loose letter matches in Explorer tool titles and keywords. Off: Cla "
             "matches Claude, cud does not. File matching is independent.",
             self.explorer_tools_fuzzy,
+        )
+        card.add_row(
+            "Subfolders on network drives",
+            "In a share or mapped drive outside your search folders, also find matches in "
+            "subfolders. Scanning a large share loads the network; its folder's own "
+            "entries are always listed.",
+            self.explorer_scan_network,
         )
         return [card]
 
@@ -1700,6 +1709,7 @@ class SettingsDialog(QDialog):
             explorer_typing=self.explorer.isChecked(),
             explorer_tools_first=self.explorer_tool_order.currentData(),
             explorer_tools_fuzzy=self.explorer_tools_fuzzy.isChecked(),
+            explorer_scan_network=self.explorer_scan_network.isChecked(),
             quick_switch=self.quick_switch.isChecked(),
         )
 

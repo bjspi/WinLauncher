@@ -31,7 +31,13 @@ entries or more, and a low rank (-20) for up to five of the largest folders from
 1,000 entries of which nothing was opened, each with the entries it touches and the
 opened ones among them; ticked suggestions fill in the dialog's fields. Each root
 folder is itself an entry, so `D:\Projects` is found by name; drive roots have no name and are not listed, and an Explorer
-folder outside every root only lends its scope. With application discovery enabled, Start menu
+folder outside every root only lends its scope. Typing in such a folder lists its direct
+entries live and scans its subfolders for deeper matches until the next full scan drops
+them: at most 20,000 entries, then the scan stops and publishes what it found, keeping
+the rows of search folders inside that it did not reach. On a share or mapped network
+drive it is not scanned at all unless **Subfolders on network drives** under
+Settings → Explorer & dialogs (`explorer_scan_network`, default false) is on; search
+folders on the network are scanned as always. With application discovery enabled, Start menu
 directories are scanned for launchable entries and HKCU/HKLM App Paths are read in
 both registry views. Store apps, which have neither, are taken from Windows' "All apps"
 list (`shell:AppsFolder`, entries whose AppUserModelID names a package): before each
