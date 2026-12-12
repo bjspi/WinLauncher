@@ -6,18 +6,16 @@ import os
 import struct
 import unittest
 from dataclasses import replace
-from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
-from PySide6.QtGui import QAction, QKeyEvent
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
-    QMenu,
 )
 from ui_support import LauncherTest
 
@@ -66,15 +64,7 @@ class WindowActionTest(LauncherTest):
                 self.window.context_menu(point)  # Shift skips WinLauncher's own menu.
             shell_menu.assert_called_once_with(hit, True)
 
-            def choose_more_options():
-                for menu in self.window.findChildren(QMenu):
-                    if menu.isVisible():
-                        actions = {a.text().partition("\t")[0]: a for a in menu.actions()}
-                        menu.close()
-                        actions["More options…"].trigger()
-
-            QTimer.singleShot(20, choose_more_options)
-            self.window.context_menu(point)
+            self.menu_titles()["More options…"].trigger()
             shell_menu.assert_called_with(hit, False)
 
     def test_windows_context_menu_opens_only_after_a_worker_asked_the_drive(self):
@@ -99,22 +89,11 @@ class WindowActionTest(LauncherTest):
         folder_hit = SearchHit(CatalogItem(folder, ItemKind.FOLDER), 100, "Fixture")
         app_hit = SearchHit(CatalogItem(self.root / "Tool.lnk", ItemKind.APP), 100, "Fixture")
         shown = {}
-
-        def choose(kind: ItemKind):
-            for menu in self.window.findChildren(QMenu):
-                if menu.isVisible():
-                    actions = {a.text().partition("\t")[0]: a for a in menu.actions()}
-                    shown[kind] = actions.keys()
-                    menu.close()
-                    if kind == ItemKind.FOLDER:
-                        shown["icon"] = actions[terminal.title].icon()
-                        actions[terminal.title].trigger()
-
         for hit in (file_hit, app_hit, folder_hit):
             self.window.set_results([hit], 1)
-            point = self.window.results.visualItemRect(self.window.results.item(0)).center()
-            QTimer.singleShot(20, partial(choose, hit.item.kind))
-            self.window.context_menu(point)
+            shown[hit.item.kind] = self.menu_titles()
+        action = shown[ItemKind.FOLDER][terminal.title]
+        action.trigger()
         self.assertIn(editor.title, shown[ItemKind.FILE])
         self.assertNotIn(terminal.title, shown[ItemKind.FILE])
         self.assertTrue({editor.title, terminal.title}.isdisjoint(shown[ItemKind.APP]))
@@ -125,7 +104,7 @@ class WindowActionTest(LauncherTest):
             self.tasks.finish(TaskCategory.ACTION)
         run.assert_called_once_with("cmd.exe", folder)
         if os.name == "nt":  # The icon of cmd.exe, the program the command runs.
-            self.assertFalse(shown["icon"].isNull())
+            self.assertFalse(action.icon().isNull())
 
     @unittest.skipUnless(os.name == "nt", "Windows shell context menus")
     def test_windows_context_menu_is_built_by_the_shell(self):
@@ -146,19 +125,6 @@ class WindowActionTest(LauncherTest):
         data = self.window.results.mimeData([self.window.results.item(0)])
         self.assertEqual(data.text(), "https://example.org/")
         self.assertTrue(self.window.results.dragEnabled())
-
-    def menu_titles(self, row: int) -> dict[str, QAction]:
-        """The entries of the row's own menu by title, without the shown shortcut."""
-        shown = {}
-
-        def collect(menu, _point):
-            shown.update({action.text().partition("\t")[0]: action for action in menu.actions()})
-
-        with patch("winlauncher.ui.window.Menu.exec", collect):
-            self.window.context_menu(
-                self.window.results.visualItemRect(self.window.results.item(row)).center()
-            )
-        return shown
 
     def test_plugin_items_offer_their_actions_and_exclude(self):
         item = PluginItem("u1", "Anna Schmidt", target="tg://resolve?domain=anna")
@@ -274,15 +240,7 @@ class WindowActionTest(LauncherTest):
         self.assertEqual(len(ran), 4)
         self.assertIn("No command uses Alt for notes.txt", self.window.status.text())
         self.assertFalse(self.window.run_shortcut(self.window.selected_row(), "Shift"))
-        menu_titles = []
-        with patch(
-            "winlauncher.ui.window.Menu.exec",
-            lambda menu, _point: menu_titles.extend(action.text() for action in menu.actions()),
-        ):
-            self.window.context_menu(
-                self.window.results.visualItemRect(self.window.results.item(0)).center()
-            )
-        self.assertIn("Claude\tAlt+Enter", menu_titles)
+        self.assertEqual(self.menu_titles()["Claude"].text(), "Claude\tAlt+Enter")
 
     def test_context_actions_keep_clicked_item_during_async_refresh(self):
         first = SearchHit(CatalogItem(self.root / "first.txt", ItemKind.FILE), 100, "Fixture")
@@ -306,26 +264,9 @@ class WindowActionTest(LauncherTest):
                 received.clear()
                 self.app.clipboard().clear()
 
-                def choose(action=action):
-                    self.window.set_results([second], 1)
-                    for menu in self.window.findChildren(QMenu):
-                        if menu.isVisible():
-                            # Text after a tab is the displayed shortcut.
-                            labels = {
-                                item.text().partition("\t")[0]: item for item in menu.actions()
-                            }
-                            menu.close()  # Even if the action is missing, never block the test.
-                            labels[action].trigger()
-
-                timer = QTimer(self.window)
-                timer.setSingleShot(True)
-                timer.timeout.connect(choose)
-                timer.start(20)
-                self.window.context_menu(
-                    self.window.results.visualItemRect(self.window.results.item(0)).center()
-                )
-                timer.stop()
-                timer.deleteLater()
+                entry = self.menu_titles()[action]
+                self.window.set_results([second], 1)
+                entry.trigger()
                 if action == "Copy path":
                     self.assertEqual(self.app.clipboard().text(), str(first.item.path))
                 elif action == "Copy":

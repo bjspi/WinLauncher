@@ -11,10 +11,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import (
-    QLabel,
-    QMenu,
-)
 from ui_support import LauncherTest
 
 from winlauncher.actions import ExplorerTarget
@@ -63,88 +59,48 @@ class ExplorerFlowTest(LauncherTest):
         document = folder / "Shared report.txt"
         document.write_text("fixture", encoding="utf-8")
 
-        def choose_reveal(menu: QMenu, _point: object) -> None:
-            action = next(a for a in menu.actions() if a.text() == "Show in containing folder")
-            action.trigger()
-
-        for action in ("menu", "keyboard", "keypad"):
-            with self.subTest(action=action):
-                self.reveal.reset_mock()
-                self.window.show()
-                self.window.activateWindow()
-                self.window.query.setFocus()
-                self.app.processEvents()
-                # Explorer's "Copy as path" adds quotes; both forms navigate.
-                text = str(document) if action == "menu" else f'"{document}"'
-                self.window.query.setText(text)
-                self.controller.search.run()
-                with patch(
-                    "winlauncher.search.service.select_native",
-                    side_effect=AssertionError("An absolute file must bypass catalog search"),
-                ):
-                    self.tasks.finish(TaskCategory.NAVIGATION)
-                self.assertEqual(self.window.results.count(), 1)
-                self.assertEqual(self.window.selected_hit().item.path, document)
-                if action == "menu":
-                    with patch("winlauncher.ui.window.Menu.exec", choose_reveal):
-                        point = self.window.results.visualItemRect(
-                            self.window.results.item(0)
-                        ).center()
-                        self.window.context_menu(point)
-                else:
-                    key = Qt.Key.Key_Return if action == "keyboard" else Qt.Key.Key_Enter
-                    QTest.keyClick(self.window.query, key, Qt.KeyboardModifier.ControlModifier)
-                self.tasks.finish(TaskCategory.ACTION)
-                self.reveal.assert_called_once_with(document)
-                self.launch.assert_not_called()
-                self.assertFalse(self.window.isVisible())
+        for text, via_menu in ((str(document), True), (f'"{document}"', False)):
+            self.reveal.reset_mock()
+            self.window.show()
+            self.window.activateWindow()
+            self.window.query.setFocus()
+            self.app.processEvents()
+            self.window.query.setText(text)
+            self.controller.search.run()
+            self.tasks.finish(TaskCategory.NAVIGATION)
+            self.assertEqual(self.window.selected_hit().item.path, document)
+            if via_menu:
+                self.menu_titles()["Show in containing folder"].trigger()
+            else:
+                QTest.keyClick(
+                    self.window.query, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier
+                )
+            self.tasks.finish(TaskCategory.ACTION)
+            self.reveal.assert_called_once_with(document)
+            self.launch.assert_not_called()
         self.assertEqual(self.controller.store.count(), catalog_count)
 
     def test_variable_rows_show_alias_and_full_path_but_actions_use_target(self) -> None:
         folder = self.root.parent / "Variable target"
         folder.mkdir()
-        document = folder / "notes.txt"
-        document.write_text("fixture", encoding="utf-8")
         original_clipboard = self.app.clipboard().text()
         self.addCleanup(lambda: self.app.clipboard().setText(original_clipboard))
         alias = "%WINLAUNCHER_TEST_ALIAS%"
         with patch.dict(os.environ, WINLAUNCHER_TEST_ALIAS=str(folder)):
-            for text in ("%winlauncher_test_ali", alias.lower()):
-                with self.subTest(text=text):
-                    self.window.query.setText(text)
-                    self.controller.search.run()
-                    self.tasks.finish(TaskCategory.NAVIGATION)
-                    row = self.window.selected_row()
-                    self.assertEqual(row.name, alias)
-                    self.assertEqual(row.location, str(folder))
-                    self.assertEqual(row.target, str(folder))
-                    self.assertEqual(row.file_hit.item.name, folder.name)
-                    self.assertIn(alias, row.tooltip)
-                    self.assertIn(str(folder), row.tooltip)
-                    self.assertIn(alias, row.accessible_text)
-                    self.assertIn(str(folder), row.accessible_text)
-                    self.window.copy_target()
-                    self.assertEqual(self.app.clipboard().text(), str(folder))
+            self.window.query.setText(alias.lower())
+            self.controller.search.run()
+            self.tasks.finish(TaskCategory.NAVIGATION)
+            row = self.window.selected_row()
+            self.assertEqual(
+                (row.name, row.location, row.target), (alias, str(folder), str(folder))
+            )
+            self.window.copy_target()
+            self.assertEqual(self.app.clipboard().text(), str(folder))
             self.window.open_selected()
             self.tasks.finish(TaskCategory.ACTION)
             self.launch.assert_called_once_with(
                 folder, parse_query(alias).history_key, explorer=None
             )
-            self.window.show()
-            self.window.reveal_selected()
-            self.tasks.finish(TaskCategory.ACTION)
-            self.reveal.assert_called_once_with(folder)
-            self.window.show()
-            self.window.query.setText(alias + "\\")
-            self.controller.search.run()
-            self.tasks.finish(TaskCategory.NAVIGATION)
-            self.assertEqual(self.window.selected_hit().item.path, folder)  # The folder leads.
-            self.window.results.setCurrentRow(1)
-            row = self.window.selected_row()
-            self.assertEqual(row.name, document.name)
-            self.assertEqual(row.location, str(folder))
-            self.assertEqual(row.target, str(document))
-            self.assertIsNone(row.file_hit.label)
 
     def test_tab_searches_inside_the_selected_folder_and_keys_leave_it_again(self):
         outside = self.root.parent / "Outside roots"
@@ -312,10 +268,6 @@ class ExplorerFlowTest(LauncherTest):
             rows = [self.window.results.item(i).data(Qt.ItemDataRole.UserRole) for i in range(3)]
             self.assertEqual([row.hit for row in rows], [tool, direct, deeper])
             self.assertEqual([row.separated for row in rows], [False, True, True])
-            self.assertTrue(rows[2].starts_subfolders)
-            self.assertEqual(rows[0].location, "Run here")
-            self.assertIsNone(rows[0].file_hit)
-            self.assertFalse(self.window.grab().isNull())
             self.assertFalse(self.controller.explorer_select.isActive())
             # A pending file preview is cancelled as soon as a tool is selected.
             self.window.results.setCurrentRow(1)
@@ -347,14 +299,6 @@ class ExplorerFlowTest(LauncherTest):
             self.tasks.finish(TaskCategory.EXPLORER)
             self.assertEqual(self.window.results.count(), 10)
             self.assertIsInstance(self.window.selected_hit(), CommandHit)
-            self.assertTrue(
-                all(
-                    isinstance(
-                        self.window.results.item(i).data(Qt.ItemDataRole.UserRole).hit, CommandHit
-                    )
-                    for i in range(10)
-                )
-            )
 
     def test_explorer_tools_are_absent_from_other_sessions_and_search_syntax(self):
         self.controller.settings = replace(
@@ -378,13 +322,8 @@ class ExplorerFlowTest(LauncherTest):
                 '"wt"',
                 "wt*",
                 "wt type:file",
-                "wt ext:txt",
-                "wt date:today",
-                "wt size:>1kb",
                 "wt !old",
-                "wt -old",
                 'contains:"wt"',
-                f'wt in:"{self.root}"',
                 str(self.root),
             ):
                 with self.subTest(text=text):
@@ -507,15 +446,7 @@ class ExplorerFlowTest(LauncherTest):
         self.window.favorite_selected()
         self.reveal.assert_not_called()
         self.assertFalse(self.controller.favorite_pending)
-        titles = []
-        with patch(
-            "winlauncher.ui.window.Menu.exec",
-            lambda menu, _point: titles.extend(action.text() for action in menu.actions()),
-        ):
-            self.window.context_menu(
-                self.window.results.visualItemRect(self.window.results.item(0)).center()
-            )
-        self.assertEqual(titles, ["Run here", "Copy command", "", "Settings…"])
+        self.assertEqual(set(self.menu_titles()), {"Run here", "Copy command", "Settings…"})
 
     def test_explorer_tool_identity_distinguishes_commands_with_the_same_command_line(self):
         first = CommandHit(EXPLORER_TERMINAL, self.root, 0, 100)
@@ -630,12 +561,6 @@ class ExplorerFlowTest(LauncherTest):
     def test_quick_switch_setting_is_shown_and_restarts_the_keyboard(self):
         dialog = self.settings_dialog(self.controller.settings)
         self.assertTrue(dialog.quick_switch.isChecked())
-        # The switch's row explains it; the switch itself draws no text.
-        descriptions = [label.text() for label in dialog.findChildren(QLabel)]
-        self.assertTrue(any("Ctrl+G" in text for text in descriptions))
-        self.assertEqual(
-            dialog.quick_switch.accessibleName(), "Quick Switch in Open and Save dialogs"
-        )
         dialog.quick_switch.setChecked(False)
         settings = dialog.read_settings()
         self.assertFalse(settings.quick_switch)

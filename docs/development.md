@@ -75,6 +75,21 @@ restricted sandbox may reject them before process creation.
 Host tests clear `PYTHONFAULTHANDLER` in windowless children because CPython's
 startup fault handler requires stderr; the parent test suite keeps crash diagnostics.
 
+## Test scope
+
+The Python suite uses `unittest` discovery. Run a focused check with
+`python -m unittest discover -s tests -k test_catalog_repairs`. Use
+`tests/catalog_support.py` for isolated SQLite catalogs, `tests/ui_support.py`
+for offscreen controller flows and `tests/plugin_support.py` for plugin fixtures.
+A regression belongs at the lowest level that can reproduce it. Use a GUI flow
+when the behavior depends on focus, event order, selection or signal delivery.
+
+The native parity matrix compares candidates and rankings across both engines.
+Every distinct parsed query exercises its normal plan. Representative queries
+also cross the sort, matching, scoring and result-limit options. Parser tests
+cover equivalent spellings. Real local Git repositories exercise update and
+conflict behavior. Publication and notification decisions use local responses.
+
 ## Search performance
 
 `tools\benchmark_search.py` times a fixed list of queries against a catalog file
@@ -105,6 +120,24 @@ The fuzzy pass used to scan the whole table on every keystroke (about 38 ms); in
 memory it takes about 3 ms, and most of the remaining time is ranking and the
 exclusion checks of kept hits. The memory index takes 30 MiB for this catalog
 and reloads in about 100 ms after a catalog change.
+
+### Repeated Explorer searches
+
+Use `python tools\benchmark.py --engine native --explorer --entries 5000`
+to create and remove 5,000 empty files in a temporary local directory. The
+benchmark measures five searches per case after loading the catalog. A cold
+run clears the listing before each search. A warm run allows reuse for one
+second. Neither mode flushes the operating system's filesystem cache.
+
+| Engine | Search | Cold median | Warm median | Results |
+| --- | --- | ---: | ---: | ---: |
+| Rust | `report` | 83.42 ms | 9.32 ms | 60 |
+| Rust | `missing` | 85.61 ms | 12.37 ms | 0 |
+| Python | `report` | 120.00 ms | 50.51 ms | 60 |
+| Python | `missing` | 148.15 ms | 79.94 ms | 0 |
+
+These are local Windows measurements with Python 3.12. Use `--engine python`
+for the fallback. File counts, storage and antivirus activity affect the timings.
 
 ### Plugin timings in the log
 
@@ -160,9 +193,12 @@ local Windows/COM process abort, run `python -X faulthandler -m unittest discove
 
 [CI](https://github.com/bjspi/WinLauncher/actions/workflows/ci.yml) runs on pushes to
 `main`, pull requests and manual dispatch. It checks Python style, Rust formatting
-and Clippy, runs the Windows tests with each engine, tests the Rust wheel on
-Python 3.11, 3.12, 3.13 and 3.14, checks the Qt/keyboard flow, and builds and
-verifies the Python wheel/source distribution and the Windows x64 Rust wheel. Download them from the run's `winlauncher-windows-packages` artifact.
+and Clippy. Python 3.12 runs the full Windows suite with each engine and in
+automatic mode without the extension. Python 3.11, 3.13 and 3.14 run focused
+wheel, Unicode, search, path and startup checks. CI also runs the Qt and
+keyboard smoke test and verifies the Python wheel, source distribution and
+Windows x64 Rust wheel. Download them from the run's
+`winlauncher-windows-packages` artifact.
 Independent jobs run in parallel: the Rust wheel is compiled once, with a cache,
 and every Rust test job installs that wheel. A commit message containing
 `[skip ci]` pushes without starting CI.

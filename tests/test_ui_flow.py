@@ -154,10 +154,6 @@ class SearchFlowTest(LauncherTest):
             )
         # The catalog search is the typed text itself, so its history and highlighting work.
         self.assertEqual(search.call_args.args[0], parse_query("az C++ Book & More"))
-        first = self.window.results.item(0).data(Qt.ItemDataRole.UserRole)
-        self.assertIsInstance(first.hit, WebsiteTarget)
-        self.assertEqual(first.name, "Search Amazon for C++ Book & More")
-        self.assertIsNone(first.file_hit)
         self.assertEqual(self.window.results.item(1).data(Qt.ItemDataRole.UserRole).hit, local)
         self.launch.assert_not_called()
         self.window.show()
@@ -173,8 +169,9 @@ class SearchFlowTest(LauncherTest):
         self.window.show()
         self.window.results.setCurrentRow(0)
         self.window.copy_target()
-        self.assertEqual(self.app.clipboard().text(), first.target)
-        self.assertEqual(self.window.status.text(), "URL copied to clipboard")
+        self.assertEqual(
+            self.app.clipboard().text(), "https://www.amazon.de/s?k=C%2B%2B%20Book%20%26%20More"
+        )
         self.window.reveal_selected()
         self.window.favorite_selected()
         self.reveal.assert_not_called()

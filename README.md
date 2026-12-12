@@ -222,7 +222,9 @@ Typing in a folder outside your search folders lists its own entries and looks
 for matches in its subfolders, up to 20,000 entries. On a network share or mapped
 drive it lists only the folder itself, so a large share is not scanned; turn on
 **Subfolders on network drives** on the same page to search its subfolders, too.
-Network folders you add as search folders are indexed as usual.
+Network folders you add as search folders are indexed as usual. While you type,
+WinLauncher can reuse a local folder listing for up to one second. Searches
+by size, date or file content always read the directory again.
 
 <img src="docs/images/explorer-tools.png" width="440" alt="Windows Terminal, Claude Code and Codex as tools in an Explorer folder search">
 
@@ -666,6 +668,7 @@ python tools\check.py                           # standard checks; always cleans
 python -m unittest discover -s tests -v          # unit, UI and integration tests
 python tools\smoke_test.py --native              # real Qt flow + hook attach/detach
 python tools\benchmark.py --entries 50000        # synthetic search benchmark
+python tools\benchmark.py --engine native --explorer --entries 5000  # repeated folder searches
 python tools\readme_screenshots.py              # regenerate the README screenshots
 python -m ruff check winlauncher tests tools native/tools
 python -m ruff format --check winlauncher tests tools native/tools

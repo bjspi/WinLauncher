@@ -16,6 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ["WINLAUNCHER_OFFLINE"] = "1"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PySide6.QtGui import QFontDatabase
@@ -90,7 +91,9 @@ def create_fixture(base: Path) -> tuple[Path, Path]:
     (private / ".nobackup").write_text("")
     (private / "Project Secret.txt").write_text("Excluded fixture")
     data = base / "state"
-    SettingsFile(data / "settings.json").save(Settings(roots=(str(root),), index_apps=False))
+    SettingsFile(data / "settings.json").save(
+        Settings(roots=(str(root),), index_apps=False, index_windows_tools=False)
+    )
     return root, data
 
 

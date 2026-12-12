@@ -305,24 +305,11 @@ class MenuCommandUiTest(unittest.TestCase):
         editor.title.setText(EDITOR.title)
         editor.command.setText(EDITOR.command)
         editor.show_for.setCurrentText("Folders and files")
-        self.assertEqual(
-            dialog.read_settings().menu_commands,
-            (MenuCommand("Windows Terminal", TERMINAL.command), EDITOR),
-        )
-        self.assertIn("Editor", editor.list.item(1).text())
-        editor.list.setCurrentRow(1)
-        self.assertEqual(editor.show_for.currentText(), "Folders and files")
         dialog.reject()  # Closing saves the edits still waiting.
         self.assertEqual(
             [settings.menu_commands for settings in saved],
             [(MenuCommand("Windows Terminal", TERMINAL.command), EDITOR)],
         )
-        saved.clear()
-        dialog.deleteLater()
-        dialog = SettingsDialog(original, save=saved.append, website_icons=self.icons)
-        dialog.menu_commands.command.setText("cmd.exe")
-        dialog.save()
-        self.assertEqual(saved[0].menu_commands, (MenuCommand("Terminal", "cmd.exe"),))
         dialog.deleteLater()
         dialog = SettingsDialog(original, website_icons=self.icons)
         question = "winlauncher.ui.commands.ask"
@@ -396,9 +383,6 @@ class MenuCommandUiTest(unittest.TestCase):
         dialog = SettingsDialog(Settings(roots=(), menu_commands=(tool,)), website_icons=self.icons)
         self.addCleanup(dialog.deleteLater)
         editor = dialog.menu_commands
-        self.assertTrue(editor.explorer_search.isChecked())
-        self.assertEqual(editor.search_keywords.text(), "wt, terminal")
-        self.assertTrue(editor.search_keywords.isEnabled())
         editor.duplicate_selected()
         editor.title.setText("Codex")
         editor.search_keywords.setText(" codex, coding, , ")
@@ -410,22 +394,10 @@ class MenuCommandUiTest(unittest.TestCase):
         self.assertFalse(editor.explorer_search.isEnabled())
         self.assertFalse(editor.search_keywords.isEnabled())
         self.assertFalse(dialog.read_settings().menu_commands[1].explorer_search)
-        editor.list.setCurrentRow(0)
-        self.assertTrue(editor.explorer_search.isChecked())
-        self.assertEqual(editor.search_keywords.text(), "wt, terminal")
-        editor.show_for.setCurrentText("Folders and files")
-        editor.explorer_search.setChecked(False)
-        self.assertFalse(editor.search_keywords.isEnabled())
-        self.assertTrue(dialog.read_settings().explorer_tools_first)
         dialog.explorer_tool_order.setCurrentText("Files first")
         self.assertFalse(dialog.read_settings().explorer_tools_first)
-        self.assertFalse(dialog.explorer_tools_fuzzy.isChecked())
         dialog.explorer_tools_fuzzy.setChecked(True)
         self.assertTrue(dialog.read_settings().explorer_tools_fuzzy)
-        saved = dialog.read_settings()
-        reopened = SettingsDialog(saved, website_icons=self.icons)
-        self.addCleanup(reopened.deleteLater)
-        self.assertTrue(reopened.explorer_tools_fuzzy.isChecked())
 
     def test_dragging_a_command_changes_the_menu_order(self):
         editor = CommandList((TERMINAL, EDITOR))

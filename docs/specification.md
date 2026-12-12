@@ -33,8 +33,8 @@ opened ones among them; ticked suggestions fill in the dialog's fields. Each roo
 folder is itself an entry, so `D:\Projects` is found by name; drive roots have no name and are not listed, and an Explorer
 folder outside every root only lends its scope. Typing in such a folder lists its direct
 entries live and scans its subfolders for deeper matches until the next full scan drops
-them. After visiting 20,000 entries (including exclusions) the scan publishes what it found, keeping
-the rows of search folders inside that it did not reach. On a share or mapped network
+them. After visiting 20,000 entries (including exclusions) the scan publishes
+what it found and keeps the rows of nested search folders. On a share or mapped network
 drive it is not scanned at all unless **Subfolders on network drives** under
 Settings → Explorer & dialogs (`explorer_scan_network`, default false) is on; search
 folders on the network are scanned as always. With application discovery enabled, Start menu
@@ -110,7 +110,9 @@ Only full scans show an activity line in the bar; the watcher's exact-file and
 subtree refreshes run silently, so a busy folder does not make the open bar jump.
 Directory metadata-only notifications wait for periodic refresh; they do not trigger
 recursive scans of their parents. A scoped scan containing separate configured
-sources retains their snapshots and indexing modes. Hiding an Explorer search
+sources retains their snapshots and indexing modes, even when a depth limit,
+a project boundary or the visit budget prevents traversal. Repairs queued for
+a nested source remain pending when its parent is repaired. Hiding an Explorer search
 inside an existing source does not request an additional full scan. When a failed
 folder watch works again, its whole root is repaired, because changes during the
 outage were not reported. A watch failure is reported once per outage, with the
@@ -428,7 +430,8 @@ path or folder priority when immediate subtree suppression is required.
 
 In combined score order, high results precede normal results regardless of numeric
 score; low results follow both. With the default `low:false`, low results appear
-only when there are no normal/high matches across the entire search, including both live and catalog results in Explorer. In text-only mode high and normal share
+only when there are no normal/high matches across the entire search, including
+both live and catalog results in Explorer. In text-only mode high and normal share
 one band; explicit alphabetical/date order also ignores their distinction. The
 configured display limit, 10–200 (default 60), is applied after candidate ranking.
 
@@ -1205,6 +1208,14 @@ with its normal exclusions, and leave out the catalog's copies of direct entries
 they match the path below the searched
 folder (so `invoices 2024` finds files inside such a subfolder, while the searched
 folder's own name matches nothing). The live listing writes nothing to the catalog.
+
+Consecutive keystrokes can reuse one complete local listing of up to 20,000
+entries for one second. A changed folder timestamp, a watcher notification for
+the directory or hiding the bar invalidates it. Size, date, content and
+modification-order queries always read the directory again. Shares and mapped
+network drives always get a live read. The cache limit only controls reuse.
+It does not truncate direct results.
+
 Content filters keep their Rust requirement and use the same bounded content workers.
 The captured Explorer window and active-tab handles travel with the keyboard
 intent. A single click or Enter on a folder uses that tab's `Navigate2` method;

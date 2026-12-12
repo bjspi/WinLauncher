@@ -47,6 +47,7 @@ flowchart TD
 | `search/candidates.py` | Query-to-SQL translation for the literal and fuzzy candidate passes |
 | `search/memory_index.py` | What the Rust memory index loads and the candidate plans it evaluates |
 | `search/service.py` | Streaming candidates into a bounded best-hits heap |
+| `search/explorer.py` | Live directory reads and a local listing shared by consecutive keystrokes |
 | `catalog/analysis.py` | Where the catalog piles up unopened entries, and suggestions to thin it out |
 | `search/syntax_help.py` | `?` queries: the search syntax and the user's keywords as help rows |
 | `search/commands.py` | Explorer tool hits bound to their folder, title/alias matching and ranking |
@@ -60,7 +61,8 @@ flowchart TD
 | `plugins/encoding.py` | Plugin files and tool output in UTF-8 or Windows-1252, whichever they were written in |
 | `plugins/sources.py` | Plugin sources: remote clones, local folders, what they offer, install and uninstall |
 | `plugins/packages.py` | A plugin's Python packages, installed with pipx or pip into WinLauncher's environment |
-| `plugins/host.py` | Each plugin's latest items and their cache, refresh, search, open and commands |
+| `plugins/host.py` | Each plugin's current items, refresh, search, open and commands |
+| `plugins/cache.py`, `atomic.py` | Versioned plugin listings and the atomic text writer also used for settings |
 | `plugins/budget.py` | Times each plugin's ranking; leaves plugins over the time limit out of ordinary searches |
 | `plugins/search.py` | Plugin keywords, which queries plugins answer, item ranking, merging with file hits |
 | `platform/` | Win32 bindings, keyboard hook, Explorer COM, directory watching, shell, autostart |
@@ -69,6 +71,10 @@ flowchart TD
 | `platform/windows_tools.py` | Control Panel tasks, Settings app pages, consoles, system programs and virtual shell folders, named by Windows |
 | `platform/known_folders.py` | Windows known folders: registered `shell:` names, their locations and the `%NAME%` folders |
 | `platform/file_dialog.py` | Quick Switch: read an Open/Save dialog's folder and drive its file-name box |
+| `ui/window.py`, `ui/result_list.py`, `ui/result_menu.py` | Launcher input, rendering and selection, actions bound to the clicked row |
+| `ui/settings.py`, `ui/settings_widgets.py` | Lazy page construction, autosave, shared navigation and layout |
+| `ui/folder_list.py`, `ui/ranking_settings.py` | Folder drops and depth controls, priority rule editors and parsing |
+| `ui/updater.py`, `ui/release_updates.py` | Release checks and Git operations, tray notices and update dialogs |
 | `ui/preview.py` | Alt+P's preview: bounded loading of images, PDF pages, Markdown, code colored by Pygments, text and folders off the GUI thread, plugin items' own previews, and its pane |
 | `platform/shell_menu.py` | Explorer's classic context menu for a result, through the shell's COM vtables |
 | `ui/plugins.py`, `ui/plugin_settings.py` | Plugin refresh timers, questions from plugin workers, item icons, the Plugins page with a page per plugin below it |
@@ -91,7 +97,8 @@ flowchart TD
 | `crash_report.py` | Native crashes: `faulthandler` stacks in `crash.log`, moved into the log at the next start |
 | `platform/startup_timing.py` | One log line with the time of each startup phase, from process creation on |
 
-`catalog/` and `search/` do not import Qt or Win32. Their behavior is tested with
+The catalog and search packages are independent of Qt. The storage adapter
+uses Win32 to identify network drives and cloud placeholders. Tests use
 temporary SQLite catalogs and ordinary filesystem fixtures. The search package
 translates queries into SQL itself (`candidates.py`), so the catalog store does not
 depend on the query language.
@@ -204,6 +211,16 @@ The window's scope chip, set by an Explorer session or by Tab on a folder row,
 always produces an `explorer` query: live direct entries first, then catalog
 matches below (`SearchService._search_explorer_folder`). The window owns the
 keys and the chip; `ui/search_session.py` only reads `window.scope`.
+
+A dedicated Explorer pool keeps a stalled directory read out of the catalog
+search queue. Each search service can reuse one local listing. It checks the
+folder timestamp before and after the read and before each reuse. A generation
+counter prevents a late worker from restoring a discarded listing. The lock
+protects only cache state. Directory I/O and ranking run outside the lock.
+Direct rows from SQLite are excluded before the subfolder heap fills. If
+low-priority folders could crowd ordinary files out of a full heap, a second
+pass excludes low-priority rules before the two groups are combined.
+
 `ui/result_rows.py` turns hits into display rows; plugin `breadcrumbs` become
 `ResultRow.location_parts`, which the row delegate shortens by whole parts
 (`shortened_breadcrumbs`) before eliding characters. Item `chips` carry a
@@ -305,8 +322,9 @@ entries); while another thread reloads, a search does not wait but uses
 searches share it and a reload swaps it whole; a separate lock admits one
 reload at a time, and a search cancelled during a reload still finishes it for
 the next search. `native_engine.warm_search_index(store)` (Rust
-`warm_catalog`) reloads ahead of time; the UI calls it on a worker thread after
-startup and after each catalog publication, so typing never pays for a reload.
+`warm_catalog`) reloads ahead of time. A worker runs it at startup and after
+the last pending repair in a batch. A search during the batch still checks the
+generation and can trigger a reload itself.
 The copy assumes stable rowids. The incremental vacuum after a publication
 keeps them; the one full VACUUM that converts a file from before version 5 may
 renumber them, so it gives the catalog a new id.
@@ -457,10 +475,11 @@ its cancellation event; late results and errors cannot touch the closed dialog.
 The tree contains at most 2,000 affected entries plus their context ancestors;
 the worker still counts all matches and yields periodically to keep input fluid.
 
-Qt widgets live on the GUI thread. `BackgroundTasks` runs work on separate search
-(2), navigation (2), prefetch (1), index (1), action (1), plugin (2), plugin open (2), plugin source (1)
-and network (1) pools and always delivers
-results through a queued signal to callbacks on the GUI thread. Callbacks never
+Qt widgets live on the GUI thread. `BackgroundTasks` isolates catalog search,
+Explorer listings, direct navigation, indexing, prefetch, actions, previews,
+network probes and the different plugin operations in dedicated pools.
+`ui/tasks.py` defines the worker counts and delivers results through a
+queued signal to callbacks on the GUI thread. Callbacks never
 run inside `submit`. Its `WorkerPool` takes callables from a queue on daemon
 threads instead of using a `ThreadPoolExecutor`, whose workers Python joins at
 interpreter shutdown: one task that never returns — third-party plugin code on the
@@ -479,13 +498,17 @@ scan, then the broadest dirty folder, then a batch of changed files. Repairs nev
 postpone the single-shot periodic full scan. While an Explorer-scoped session is
 visible, full scans wait so its temporary snapshot survives. Changing indexing
 settings cancels the running job, drops queued repairs and schedules a full scan.
-UI-only settings restart nothing.
+The scheduler coalesces descendant changes within a folder while retaining
+queued work below separately configured roots. UI-only settings restart nothing.
 
 The keyboard listener thread runs a Windows message loop with a `WH_KEYBOARD_LL`
 hook and the Ctrl+Alt+Space hotkey. Its callback reads a cached Explorer context
 maintained by a separate COM apartment thread and queues `KeyboardIntent` values.
 
-`DirectoryWatcher` threads own one directory handle, one event and one buffer.
+Each `DirectoryWatcher` checks its root and exclusion markers on its own
+thread. Stopping a monitor signals the threads and returns immediately. A
+replacement monitor gets a fresh event queue so late events cannot trigger
+repairs under new settings. Each thread owns its directory handle, event and buffer.
 `_PendingRead` guarantees that an overlapped `ReadDirectoryChangesW` call is
 cancelled and acknowledged by the kernel before its buffer can be released.
 Notification batches become `FileChange` (exact metadata refresh) or
@@ -598,7 +621,9 @@ offer intact.
 
 ## Operational choices
 
-- Local metadata only; no file-content reads for search and no external service.
+- The catalog stores local metadata. Explicit `contains:` searches read eligible
+  files on demand in Rust. Previews also read the selected file on demand.
+  Plugins, website searches and update checks may contact external services.
 - Explicit roots rather than an automatic administrative whole-volume scan.
 - SQLite rather than another database dependency.
 - Qt Widgets via PySide6; Windows integration via ctypes and pywin32.

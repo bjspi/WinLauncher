@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication
 
 from winlauncher.catalog.model import CatalogItem, ItemKind
@@ -128,3 +129,22 @@ class LauncherTest(unittest.TestCase):
         hit = SearchHit(CatalogItem(path, ItemKind.FILE), 100, "Fixture")
         self.window.set_results([hit], 1)
         return hit
+
+    def menu_titles(self, row: int = 0) -> dict[str, QAction]:
+        """The entries of the row's own menu by title, without the shown shortcut."""
+        shown = {}
+
+        def collect(menu, _point):
+            shown.update(
+                {
+                    action.text().partition("\t")[0]: action
+                    for action in menu.actions()
+                    if not action.isSeparator()
+                }
+            )
+
+        with patch("winlauncher.ui.result_menu.Menu.exec", collect):
+            self.window.context_menu(
+                self.window.results.visualItemRect(self.window.results.item(row)).center()
+            )
+        return shown

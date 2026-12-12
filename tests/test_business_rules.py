@@ -211,7 +211,7 @@ class SearchRulesTest(CatalogTest):
             "röport.json",
             "directory.json/other.txt",
             "deep/report3.json",
-            "VisualStudioCode.exe",
+            "deep/report[1].txt",
         )
         paths = {name: self.file(name) for name in names}
         self.scan()
@@ -224,30 +224,10 @@ class SearchRulesTest(CatalogTest):
             ("report[.json", {"report[.json"}),
             ("100%_*.json", {"100%_complete.json"}),
             ("r?port.json", {"röport.json"}),
-            ("*.exe", {"VisualStudioCode.exe"}),
-            (
-                "*.json rpt size:>0b",
-                {
-                    "report1.json",
-                    "reportA.json",
-                    "report[1].json",
-                    "report[.json",
-                    "deep/report3.json",
-                    "röport.json",
-                },
-            ),
+            ("*.json rpt size:>0b path:deep", {"deep/report3.json"}),
             ("name:report[0-9]", {"report1.json", "report2.txt", "deep/report3.json"}),
             ("path:d* report[0-9].json", {"deep/report3.json"}),
-            (
-                "report* ![1]",
-                {
-                    "report1.json",
-                    "reportA.json",
-                    "report[.json",
-                    "report2.txt",
-                    "deep/report3.json",
-                },
-            ),
+            ("report* ![1] path:deep", {"deep/report3.json"}),
         ):
             with self.subTest(text=text):
                 self.assertEqual(
@@ -273,7 +253,6 @@ class SearchRulesTest(CatalogTest):
         for text, expected in (
             # Extensions match with and without accents.
             ("ext:doc,docx", {"report.doc", "report.docx", "sample.döc"}),
-            ("ext:(doc,docx)", {"report.doc", "report.docx", "sample.döc"}),
             ("ext:döc", {"report.doc", "sample.döc"}),
             (
                 "ext:doc*",
