@@ -307,7 +307,7 @@ class LauncherController(QObject):
 
     def _after_hide(self) -> None:
         self.search.window_hidden()
-        self.results.follow_in_explorer(None)
+        self.results.cancel_explorer_selection()
         scope = self.window.scope
         if self._closed or scope is None or self._search_session_open():
             return

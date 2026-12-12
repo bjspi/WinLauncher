@@ -71,6 +71,7 @@ class ResultActions(QObject):
         window.open_with_requested.connect(self.open_with)
         window.plugin_action_requested.connect(self.run_plugin_action)
         window.favorite_requested.connect(self.favorite_item)
+        window.query_changed.connect(self.cancel_explorer_selection)
         window.explorer_selection.connect(self.follow_in_explorer)
         window.dialog_text_returned.connect(self._return_text_to_dialog)
         window.shell_menu_requested.connect(self.show_shell_menu)
@@ -81,7 +82,7 @@ class ResultActions(QObject):
 
     def close(self) -> None:
         self._closed = True
-        self.follow_in_explorer(None)
+        self.cancel_explorer_selection()
 
     def open_item(self, hit: LauncherHit, history_key: str) -> None:
         if isinstance(hit, SyntaxTip):
@@ -114,11 +115,15 @@ class ResultActions(QObject):
             work = partial(self.actions.open, hit.item.path, history_key, explorer=explorer)
         self._run_action(work)
 
+    def cancel_explorer_selection(self) -> None:
+        self.explorer_select.stop()
+        self.explorer_hit = None
+
     def follow_in_explorer(self, hit: SearchHit | None) -> None:
-        self.explorer_hit = hit
         if hit is None:
-            self.explorer_select.stop()
+            self.cancel_explorer_selection()
             return
+        self.explorer_hit = hit
         self.explorer_select.start()
 
     def _select_in_explorer(self) -> None:

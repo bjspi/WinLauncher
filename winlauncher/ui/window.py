@@ -506,6 +506,7 @@ class LauncherWindow(QWidget):
     def _show_message(self, message: str) -> None:
         with self.interaction.replacing_results():
             self.results.clear()
+        self.interaction.follow_in_explorer(direct_only=True)
         self.content_search = None
         self.empty.setTextFormat(Qt.TextFormat.PlainText)
         self.empty.setText(message)

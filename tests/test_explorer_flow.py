@@ -246,8 +246,10 @@ class ExplorerFlowTest(LauncherTest):
         self.assertTrue(rows[1].accessible_text.startswith("In subfolders: "))
         self.assertFalse(self.window.grab().isNull())  # Paints the separator.
         # Without a direct match, new results leave Explorer's selection alone.
-        self.controller.results.explorer_select.stop()
+        self.assertTrue(self.controller.results.explorer_select.isActive())
         self.window.query.setText("toolbox-old.txt")
+        self.assertFalse(self.controller.results.explorer_select.isActive())
+        self.assertIsNone(self.controller.results.explorer_hit)
         self.controller.search.run()
         self.tasks.finish(TaskCategory.EXPLORER)
         self.assertFalse(self.controller.results.explorer_select.isActive())

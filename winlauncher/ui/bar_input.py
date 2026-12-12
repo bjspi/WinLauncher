@@ -13,7 +13,6 @@ from PySide6.QtGui import QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QListWidgetItem
 
 from winlauncher.catalog.model import ItemKind
-from winlauncher.search.commands import CommandHit
 from winlauncher.ui.result_list import NUMBERED_ROWS
 from winlauncher.ui.result_menu import commands_for
 from winlauncher.ui.result_rows import ResultRow
@@ -281,13 +280,8 @@ class BarInput(QObject):
         whatever Explorer's own type-ahead picked; arrow keys move it to any result.
         A file dialog does not follow.
         """
-        row = self.bar.selected_row()
         if not self.bar.explorer_mode or self.bar.serves_file_dialog:
             return
-        if row is not None and isinstance(row.hit, CommandHit):
-            self.bar.explorer_selection.emit(None)
-            return
-        if row is None or (direct_only and not row.direct):
-            return
-        if (hit := row.file_hit) is not None:
-            self.bar.explorer_selection.emit(hit)
+        row = self.bar.selected_row()
+        hit = row.file_hit if row is not None and (row.direct or not direct_only) else None
+        self.bar.explorer_selection.emit(hit)

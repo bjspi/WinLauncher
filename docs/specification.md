@@ -642,7 +642,9 @@ that Explorer window, over the date and type columns rather than the names; it
 grows upwards and shows each result's subfolder relative to the searched folder.
 When the best result is a direct entry, Explorer selects it and scrolls it into
 view without taking the keyboard focus, replacing whatever Explorer's own
-type-ahead picked. Moving through the results with the arrow keys selects the same
+type-ahead picked. A query change cancels a pending selection immediately. A
+refreshed list with no direct file or folder selected also cancels it.
+Moving through the results with the arrow keys selects the same
 entry in Explorer, or the subfolder that contains a deeper match. The bar closes as
 soon as another program comes to the foreground: WinLauncher watches foreground
 changes through Windows itself, because Qt misses the activation of a window that
