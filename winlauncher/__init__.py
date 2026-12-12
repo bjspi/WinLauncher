@@ -1,3 +1,3 @@
 """WinLauncher: an independent, local Windows launcher."""
 
-__version__ = "0.25.0"
+__version__ = "0.26.0"
