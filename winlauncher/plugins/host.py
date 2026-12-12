@@ -196,11 +196,6 @@ class PluginHost:
             config, cancel, pause_when_offline=pause_when_offline
         )
 
-    def forget(self, plugin_id: str) -> None:
-        entry = self._entries[plugin_id]
-        with entry.lock:
-            entry.forget()
-
     def search(
         self,
         query: SearchQuery | PluginQuery,

@@ -53,7 +53,7 @@ class PluginState:
     outdated: bool = False
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, eq=False)
 class PluginEntry:
     """One plugin's runtime state. Refresh and commands serialize on the same lock."""
 
@@ -64,11 +64,10 @@ class PluginEntry:
     budget: SearchBudget
     # The plugin's compiled `literal_terms`; the loader checked that they compile.
     literal: tuple[re.Pattern[str], ...] = ()
-    state: PluginState = field(default_factory=PluginState)
+    state: PluginState = field(default_factory=PluginState, repr=False)
     # `state.items` prepared for matching; rebuilt only when the items themselves change.
-    searchable: tuple[SearchableItem, ...] = ()
-    _guard: threading.Lock = field(default_factory=threading.Lock)
-    lock: threading.Lock = field(default_factory=threading.Lock)  # One call at a time.
+    searchable: tuple[SearchableItem, ...] = field(default=(), repr=False)
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def context(
         self,
@@ -202,8 +201,10 @@ class PluginEntry:
         if state.items is not self.state.items:
             searchable = searchable_items(state.items, prepare=prepare)
             self.budget.forget(self.plugin.id)
-        with self._guard:
-            self.state, self.searchable = state, searchable
+        # Writers serialize on lock after startup. Readers take one complete tuple
+        # for ranking or one immutable state for status, never a pair of fields.
+        self.searchable = searchable
+        self.state = state
         return state
 
     def _write_cache(self, items: tuple[PluginItem, ...], refreshed: float) -> None:
