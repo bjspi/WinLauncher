@@ -105,7 +105,7 @@ class LauncherWindow(QWidget):
     plugin_action_requested = Signal(object, object)
     plugin_exclude_requested = Signal(object)  # PluginHit.
     favorite_requested = Signal(object)
-    # SearchHit for Explorer to select; None cancels a pending preview on a tool.
+    # SearchHit for Explorer to select; None cancels a pending selection.
     explorer_selection = Signal(object)
     # Text typed in a file dialog's bar that Escape returns to the dialog.
     dialog_text_returned = Signal(str)
@@ -156,9 +156,14 @@ class LauncherWindow(QWidget):
         self._command_icons: dict[MenuCommand, QIcon] = {}  # Loaded when first shown.
         self.focus_watch = BarFocus(self)
         self.sizing = BarGeometry(self)
-        self._build_frame()
         self.preview = BarPreview(self)
         self.interaction = BarInput(self)
+        self._build_frame()
+        # Query and selection callbacks need the entire frame and its helpers.
+        self.query.textChanged.connect(self.query_changed)
+        self.query.textChanged.connect(self._update_calculation)
+        self.preview.attach()
+        self.interaction.attach()
         self.show_scope(None)
         self.setMinimumWidth(MIN_WIDTH + 2 * SHADOW_MARGIN)
         self.resize(self.sizing.bar_width(), 0)
@@ -219,8 +224,6 @@ class LauncherWindow(QWidget):
         self.query.setObjectName("query")
         self.query.setPlaceholderText("Search apps, files, %TEMP% or ~/")
         self.query.setAccessibleName("Search query")
-        self.query.textChanged.connect(self.query_changed)
-        self.query.textChanged.connect(self._update_calculation)
         self.query_syntax = QuerySyntax(self.query)
         row.addWidget(self.query, 1)
         self.clear_scope = QToolButton()
@@ -529,6 +532,7 @@ class LauncherWindow(QWidget):
         self.query.setText(text)
         self.query.blockSignals(False)
         self.query_syntax.refresh()
+        self._update_calculation()
 
     def set_kind(self, kind: ItemKind | None) -> None:
         self.kind = kind
@@ -600,9 +604,8 @@ class LauncherWindow(QWidget):
         if explorer_view is not None or near is not None:
             self.kind = None  # Explorer completion always searches the whole folder.
             self.show_kind(None)
-        self.replace_query(text)
         self._set_explorer_mode(near is not None or explorer_view is not None, scope)
-        self._update_calculation()
+        self.replace_query(text)
         self.sizing.place(near)
         self.show()
         self.raise_()

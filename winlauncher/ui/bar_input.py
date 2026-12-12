@@ -60,6 +60,9 @@ class BarInput(QObject):
         super().__init__(bar)
         self.bar = bar
         self._refreshing_results = False
+
+    def attach(self) -> None:
+        bar = self.bar
         bar.query.installEventFilter(self)
         bar.results.installEventFilter(self)
         bar.results.itemDoubleClicked.connect(self._double_clicked)

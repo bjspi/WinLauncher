@@ -32,7 +32,9 @@ class BarPreview(QObject):
         self.enabled = False
         self.open = False
         self.pane: PreviewPane | None = None
-        bar.results.currentItemChanged.connect(self._update)
+
+    def attach(self) -> None:
+        self.bar.results.currentItemChanged.connect(self._update)
 
     def show_for_results(self, has_results: bool) -> None:
         if self.pane is not None:

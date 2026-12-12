@@ -197,7 +197,7 @@ class SearchFlowTest(LauncherTest):
         hit = WebsiteTarget("Example", "ex", "https://example.org/")
         with (
             patch("winlauncher.ui.result_actions.QDesktopServices.openUrl", return_value=False),
-            patch("winlauncher.ui.controller.messages.message") as warning,
+            patch("winlauncher.ui.messages.message") as warning,
         ):
             self.controller.results.open_item(hit, "")
         warning.assert_called_once()
@@ -395,7 +395,7 @@ class SearchFlowTest(LauncherTest):
         event = QKeyEvent(
             QKeyEvent.Type.KeyPress, Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier
         )
-        self.assertTrue(QApplication.sendEvent(self.window.query, event))
+        self.assertTrue(self.window.interaction.eventFilter(self.window.query, event))
         self.assertEqual(selected, [None])
         self.window.show()
         self.window.filters.actions[ItemKind.FILE].trigger()
@@ -621,8 +621,8 @@ class SearchFlowTest(LauncherTest):
     def test_calculation_is_selected_copied_and_left_with_the_arrow_keys(self):
         window = self.window
         (self.root / "report.txt").write_text("Fixture")
-        sum_file = self.root / "1+1.txt"
-        sum_file.write_text("Fixture")
+        sum_folder = self.root / "1+1"
+        sum_folder.mkdir()
         self.indexing.request_full()
         self.tasks.finish(TaskCategory.INDEX)
         window.query.setText("report")
@@ -636,21 +636,25 @@ class SearchFlowTest(LauncherTest):
         QTest.keyClick(window.query, Qt.Key.Key_Return)
         self.assertEqual(QApplication.clipboard().text(), "220")
         self.launch.assert_not_called()
-        # A file whose name is also a calculation: the result row comes first.
+        # A folder whose name is also a calculation: the result row comes first.
         window.query.setText("1+1")
         self.controller.search.run()
         self.tasks.finish(TaskCategory.SEARCH)
         self.assertEqual(
-            window.results.item(0).data(Qt.ItemDataRole.UserRole).hit.item.path, sum_file
+            window.results.item(0).data(Qt.ItemDataRole.UserRole).hit.item.path, sum_folder
         )
         self.assertTrue(window.calculation_row.selected)
         self.assertIsNone(window.selected_hit())
         QTest.keyClick(window.query, Qt.Key.Key_Down)
         self.assertFalse(window.calculation_row.selected)
-        self.assertEqual(window.selected_hit().item.path, sum_file)
+        self.assertEqual(window.selected_hit().item.path, sum_folder)
         QTest.keyClick(window.query, Qt.Key.Key_Up)
         self.assertTrue(window.calculation_row.selected)
-        window.query.setText("1+1 report")
+        QTest.keyClick(window.query, Qt.Key.Key_Down)
+        QTest.keyClick(window.query, Qt.Key.Key_Tab)
+        self.assertEqual(window.scope, sum_folder)
+        self.assertEqual(window.query.text(), "")
+        self.assertIsNone(window.calculation_row.calculation)
         self.assertTrue(window.calculation_row.isHidden())
         self.assertFalse(window.calculation_row.selected)
 
@@ -658,7 +662,9 @@ class SearchFlowTest(LauncherTest):
         self.controller.search.run()
         running = self.controller.search.running
         self.controller.search.debounce.start()
+        self.assertTrue(self.controller.ui_timer.isActive())
         self.window.hide()
+        self.assertFalse(self.controller.ui_timer.isActive())
         self.assertTrue(running.is_set())
         self.assertIsNone(self.controller.search.running)
         self.assertFalse(self.controller.search.debounce.isActive())
@@ -753,7 +759,7 @@ class SearchFlowTest(LauncherTest):
         self.indexing.request_full()
         before = self.tasks.count(TaskCategory.SEARCH)
         self.tasks.finish(TaskCategory.INDEX)
-        with patch("winlauncher.ui.controller.messages.ask", return_value=True):
+        with patch("winlauncher.ui.messages.ask", return_value=True):
             self.controller.results.clear_history()
         self.tasks.finish(TaskCategory.ACTION)
         self.assertEqual(self.tasks.count(TaskCategory.SEARCH), before)
@@ -761,11 +767,11 @@ class SearchFlowTest(LauncherTest):
 
     def test_clearing_history_asks_first(self):
         before = self.tasks.count(TaskCategory.ACTION)
-        with patch("winlauncher.ui.controller.messages.ask", return_value=False) as asked:
+        with patch("winlauncher.ui.messages.ask", return_value=False) as asked:
             self.controller.results.clear_history()
         asked.assert_called_once()
         self.assertEqual(self.tasks.count(TaskCategory.ACTION), before)
-        with patch("winlauncher.ui.controller.messages.ask", return_value=True):
+        with patch("winlauncher.ui.messages.ask", return_value=True):
             self.controller.results.clear_history()
         self.assertEqual(self.tasks.count(TaskCategory.ACTION), before + 1)
         self.tasks.finish(TaskCategory.ACTION)

@@ -197,7 +197,7 @@ class LauncherController(QObject):
         )
         self._connect_tray()
         self._ui_tick = time.monotonic()
-        # Begin measuring UI delays when the bar is shown for the first time.
+        # Measure UI delays only while the launcher is visible.
         self.ui_timer = QTimer(self)
         self.ui_timer.setInterval(UI_DELAY_POLL_MS)
         self.ui_timer.timeout.connect(self._check_ui_delay)
@@ -273,6 +273,7 @@ class LauncherController(QObject):
 
     def _start_ui_delay_check(self) -> None:
         self._ui_tick = time.monotonic()
+        self.stall_tracer.heartbeat()
         self.ui_timer.start()
 
     def _report_search_engine(self) -> None:
@@ -306,6 +307,8 @@ class LauncherController(QObject):
         self.plugin_refresh.refresh_all()
 
     def _after_hide(self) -> None:
+        self.ui_timer.stop()
+        self.stall_tracer.pause()
         self.search.window_hidden()
         self.results.cancel_explorer_selection()
         scope = self.window.scope

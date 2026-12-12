@@ -31,6 +31,7 @@ flowchart TD
     Candidates --> Store[CatalogStore: SQLite]
     Index --> Store
     Window --> Results[ResultActions] --> Actions[ItemActions] --> Store
+    Session --> Results
     Actions --> Shell[Windows shell]
 ```
 
@@ -586,12 +587,14 @@ new directory. Other explicit `--data-dir` paths remain isolated.
 Only the instance-lock owner opens `winlauncher.log`. A standard-library
 `QueueHandler`/`QueueListener` writes UTF-8 logs outside the GUI/keyboard threads,
 rotating at 5 MB and keeping five backups. Startup, search engine/timing,
-shortcut dispatch delay, settings changes, focus transitions and event-loop gaps
-over 250 ms are recorded, along with unhandled exceptions. During such a gap,
+shortcut dispatch delay, settings changes, focus transitions and unhandled
+exceptions are recorded. While the bar is visible, the controller also logs
+event-loop gaps over 250 ms. During such a gap,
 `ui/stall_tracer.py`, a watchdog thread fed by the same 100 ms heartbeat, logs the
-GUI thread's Python stack once, so the log names what blocked rather than only how
-long. Focus logs identify
-the foreground executable/PID/class without window titles or query text.
+GUI thread's Python stack once to help identify the cause. Hiding the bar
+stops the heartbeat and puts the watchdog to sleep until the next show.
+Focus logs identify the foreground executable/PID/class without window titles
+or query text.
 
 Plugins and native libraries share the process, so a fault in native code ends it
 without an exception. `CrashRecorder` keeps `crash.log` open for `faulthandler`, which

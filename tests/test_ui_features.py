@@ -520,6 +520,10 @@ class StallTracerTest(unittest.TestCase):
         self.assertEqual(len(logged.records), 1)
         self.assertIn("test_a_stalled_thread_gets_its_stack_logged_once", logged.output[0])
         tracer.heartbeat()
+        tracer.pause()
+        with self.assertNoLogs("winlauncher.ui.stall_tracer", "WARNING"):
+            time.sleep(0.25)  # Hidden longer than the stall threshold.
+        tracer.heartbeat()
         with self.assertLogs("winlauncher.ui.stall_tracer", "WARNING") as logged:
             time.sleep(0.5)  # The next stall is logged again.
         self.assertEqual(len(logged.records), 1)
