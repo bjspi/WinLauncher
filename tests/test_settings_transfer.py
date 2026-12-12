@@ -18,7 +18,10 @@ class SettingsTransferTest(unittest.TestCase):
     def test_exported_settings_read_back_unchanged(self):
         exported = Settings(roots=("D:\\Projects",), max_results=25, appearance="dark")
         path = self.folder / "WinLauncher settings.json"
+        sibling = path.with_suffix(".tmp")
+        sibling.write_text("unrelated")
         SettingsFile(path).save(exported)
+        self.assertEqual(sibling.read_text(), "unrelated")
         self.assertEqual(read_exported_settings(path), exported)
 
     def test_folder_depths_are_kept_and_checked(self):
@@ -39,6 +42,8 @@ class SettingsTransferTest(unittest.TestCase):
         for content, expected in (
             (b"\xff\xfe not text", "not a WinLauncher settings file"),
             (b"{broken", "not a WinLauncher settings file"),
+            (b'{"folder_depths":[{"path":null,"levels":3}]}', "cannot use"),
+            (b'{"extension_priorities":[{"extension":false}]}', "cannot use"),
             (json.dumps(["a"]).encode(), "cannot use"),
             (json.dumps({"max_results": "many"}).encode(), "cannot use"),
         ):

@@ -750,11 +750,14 @@ class UiFlowTest(unittest.TestCase):
         self.assertFalse(self.indexing.dirty_files)
 
     def test_partial_repairs_cannot_postpone_periodic_full_scan(self):
+        progress = QSignalSpy(self.indexing.progress)
         self.indexing.request_folder(self.root)
         self.assertTrue(self.indexing.periodic.isActive())
         self.indexing.periodic.stop()  # Simulate expiration while the repair is running.
         self.indexing.request_full()
-        self.tasks.finish(TaskCategory.INDEX)
+        with patch("winlauncher.catalog.indexer.SCAN_BATCH_SIZE", 1):
+            self.tasks.finish(TaskCategory.INDEX)
+        self.assertEqual(progress.count(), 0)
         self.assertEqual(self.indexing.running.kind, IndexJobKind.FULL)
         self.assertFalse(self.indexing.full_scan_pending)
         self.tasks.finish(TaskCategory.INDEX)
@@ -1364,7 +1367,7 @@ class UiFlowTest(unittest.TestCase):
                 self.assertEqual(self.tasks.count(TaskCategory.INDEX), indexed)
                 self.assertEqual(self.window.scope, self.root)
                 monitor.assert_not_called()
-                self.tasks.finish(TaskCategory.SEARCH)
+                self.tasks.finish(TaskCategory.EXPLORER)
                 dialog.deleteLater()
 
     def test_hiding_cancels_running_and_debounced_searches(self):
@@ -1526,7 +1529,7 @@ class UiFlowTest(unittest.TestCase):
         self.assertEqual(self.window.query.text(), "")
         self.assertIn("Reports", self.window.clear_scope.text())
         self.controller.search.run()
-        self.tasks.finish(TaskCategory.SEARCH)
+        self.tasks.finish(TaskCategory.EXPLORER)
         # Outside the indexed roots, the chip still lists the folder's live entries.
         self.assertEqual(self.window.selected_hit().item.path, nested / "q3.pdf")
         self.assertEqual(self.window.selected_row().location, "")
@@ -1551,17 +1554,17 @@ class UiFlowTest(unittest.TestCase):
         intent = ExplorerTyping("toolbox", self.root, (0, 0, 1000, 800), (11, 22))
         self.controller._search_from_explorer(intent)
         self.controller.search.run()
-        self.tasks.finish(TaskCategory.SEARCH)
+        self.tasks.finish(TaskCategory.EXPLORER)
         self.assertEqual(self.window.selected_hit().item.path, nested.parent)
         QTest.keyClick(self.window.query, Qt.Key.Key_Tab)
         self.assertEqual((self.window.scope, self.window.query.text()), (nested.parent, ""))
         self.window.query.setText("fab")
         self.controller.search.run()
-        self.tasks.finish(TaskCategory.SEARCH)
+        self.tasks.finish(TaskCategory.EXPLORER)
         QTest.keyClick(self.window.query, Qt.Key.Key_Tab)
         self.assertEqual(self.window.scope, nested)
         self.controller.search.run()
-        self.tasks.finish(TaskCategory.SEARCH)
+        self.tasks.finish(TaskCategory.EXPLORER)
         self.assertEqual(self.window.selected_hit().item.path, nested / "contract.pdf")
         # Explorer still shows its own folder: selecting and opening act on that tab.
         self.assertEqual(self.controller._explorer_target(), ExplorerTarget(11, 22, self.root))
@@ -1586,7 +1589,7 @@ class UiFlowTest(unittest.TestCase):
         intent = ExplorerTyping("toolbox", self.root, (0, 0, 1000, 800), (11, 22))
         self.controller._search_from_explorer(intent)
         self.controller.search.run()
-        self.tasks.finish(TaskCategory.SEARCH)
+        self.tasks.finish(TaskCategory.EXPLORER)
         self.assertTrue(self.controller.search.current_query().explorer)
         self.assertEqual(self.window.selected_hit().item.path, folder)
         self.assertLessEqual(self.window.delegate.rows.height, 28)
@@ -1610,7 +1613,7 @@ class UiFlowTest(unittest.TestCase):
         intent = ExplorerTyping("toolbox", self.root, (0, 0, 1000, 800), (11, 22))
         self.controller._search_from_explorer(intent)
         self.controller.search.run()
-        self.tasks.finish(TaskCategory.SEARCH)
+        self.tasks.finish(TaskCategory.EXPLORER)
         area = self.window.screen().availableGeometry()
         self.assertEqual(
             self.window.geometry().right(), min(999 - EXPLORER_RIGHT_GAP, area.right())
@@ -1642,7 +1645,7 @@ class UiFlowTest(unittest.TestCase):
         intent = ExplorerTyping("toolbox", self.root, (0, 0, 1000, 800), (11, 22))
         self.controller._search_from_explorer(intent)
         self.controller.search.run()
-        self.tasks.finish(TaskCategory.SEARCH)
+        self.tasks.finish(TaskCategory.EXPLORER)
         rows = [self.window.results.item(i).data(Qt.ItemDataRole.UserRole) for i in range(2)]
         self.assertEqual([row.hit.item.path for row in rows], [direct, nested])
         self.assertEqual([row.direct for row in rows], [True, False])
@@ -1653,7 +1656,7 @@ class UiFlowTest(unittest.TestCase):
         self.controller.explorer_select.stop()
         self.window.query.setText("toolbox-old.txt")
         self.controller.search.run()
-        self.tasks.finish(TaskCategory.SEARCH)
+        self.tasks.finish(TaskCategory.EXPLORER)
         self.assertFalse(self.controller.explorer_select.isActive())
         select.assert_not_called()
 
@@ -1675,7 +1678,7 @@ class UiFlowTest(unittest.TestCase):
         with patch.object(self.controller.search.service, "search", return_value=[direct, deeper]):
             self.window.present(text="wt", scope=self.root, explorer_view=(11, 22))
             self.controller.search.run()
-            self.tasks.finish(TaskCategory.SEARCH)
+            self.tasks.finish(TaskCategory.EXPLORER)
             tool = self.window.selected_hit()
             self.assertIsInstance(tool, CommandHit)
             rows = [self.window.results.item(i).data(Qt.ItemDataRole.UserRole) for i in range(3)]
@@ -1695,7 +1698,7 @@ class UiFlowTest(unittest.TestCase):
             self.assertIsNone(self.controller.explorer_hit)
             self.controller.settings = replace(self.controller.settings, explorer_tools_first=False)
             self.controller.search.run()
-            self.tasks.finish(TaskCategory.SEARCH)
+            self.tasks.finish(TaskCategory.EXPLORER)
             rows = [self.window.results.item(i).data(Qt.ItemDataRole.UserRole) for i in range(3)]
             self.assertEqual([row.hit for row in rows], [direct, tool, deeper])
             self.assertEqual([row.separated for row in rows], [False, True, True])
@@ -1709,12 +1712,12 @@ class UiFlowTest(unittest.TestCase):
                 self.controller.settings, max_results=10, menu_commands=commands
             )
             self.controller.search.run()
-            self.tasks.finish(TaskCategory.SEARCH)
+            self.tasks.finish(TaskCategory.EXPLORER)
             self.assertEqual(self.window.results.count(), 10)
             self.assertEqual(self.window.results.item(0).data(Qt.ItemDataRole.UserRole).hit, direct)
             self.controller.settings = replace(self.controller.settings, explorer_tools_first=True)
             self.controller.search.run()
-            self.tasks.finish(TaskCategory.SEARCH)
+            self.tasks.finish(TaskCategory.EXPLORER)
             self.assertEqual(self.window.results.count(), 10)
             self.assertIsInstance(self.window.selected_hit(), CommandHit)
             self.assertTrue(
@@ -1739,7 +1742,9 @@ class UiFlowTest(unittest.TestCase):
                 with self.subTest(options=options):
                     self.window.present(text="wt", **options)
                     self.controller.search.run()
-                    self.tasks.finish(TaskCategory.SEARCH)
+                    self.tasks.finish(
+                        TaskCategory.EXPLORER if "scope" in options else TaskCategory.SEARCH
+                    )
                     self.assertEqual(self.window.results.count(), 0)
             for text in (
                 "",
@@ -1761,7 +1766,7 @@ class UiFlowTest(unittest.TestCase):
                     category = (
                         TaskCategory.NAVIGATION
                         if self.controller.search.current_query().navigation is not None
-                        else TaskCategory.SEARCH
+                        else TaskCategory.EXPLORER
                     )
                     self.tasks.finish(category)
                     self.assertEqual(self.window.results.count(), 0)
@@ -1775,14 +1780,14 @@ class UiFlowTest(unittest.TestCase):
         with patch.object(self.controller.search.service, "search", return_value=[file]) as search:
             self.window.present(text="cud", scope=self.root, explorer_view=(11, 22))
             self.controller.search.run()
-            self.tasks.finish(TaskCategory.SEARCH)
+            self.tasks.finish(TaskCategory.EXPLORER)
             file_query = search.call_args.args[0]
             self.assertEqual(self.window.results.count(), 1)
             self.assertEqual(self.window.selected_hit(), file)
 
             self.controller.settings = replace(self.controller.settings, explorer_tools_fuzzy=True)
             self.controller.search.run()
-            self.tasks.finish(TaskCategory.SEARCH)
+            self.tasks.finish(TaskCategory.EXPLORER)
             self.assertEqual(self.window.results.count(), 2)
             tool = self.window.results.item(0).data(Qt.ItemDataRole.UserRole).hit
             self.assertIsInstance(tool, CommandHit)
@@ -1791,7 +1796,7 @@ class UiFlowTest(unittest.TestCase):
 
             self.controller.settings = replace(self.controller.settings, explorer_tools_fuzzy=False)
             self.controller.search.run()
-            self.tasks.finish(TaskCategory.SEARCH)
+            self.tasks.finish(TaskCategory.EXPLORER)
             self.assertEqual(self.window.results.count(), 1)
             self.assertEqual(self.window.selected_hit(), file)
 
@@ -1824,13 +1829,13 @@ class UiFlowTest(unittest.TestCase):
         ):
             self.window.present(text="wt", scope=self.root, explorer_view=(11, 22))
             self.controller.search.run()
-            self.tasks.finish(TaskCategory.SEARCH)
+            self.tasks.finish(TaskCategory.EXPLORER)
             stale = self.window.selected_hit()
             self.window.query.setText("codex")
             self.window.open_selected()
             self.assertIs(self.controller.search.pending, PendingAction.OPEN)
             run.assert_not_called()
-            self.tasks.finish(TaskCategory.SEARCH)
+            self.tasks.finish(TaskCategory.EXPLORER)
             self.assertNotEqual(self.window.selected_hit(), stale)
             self.assertFalse(self.window.isVisible())
             self.tasks.finish(TaskCategory.ACTION)
@@ -1848,12 +1853,12 @@ class UiFlowTest(unittest.TestCase):
         ):
             self.window.present(text="wt", scope=self.root)
             self.controller.search.run()
-            self.tasks.finish(TaskCategory.SEARCH)
+            self.tasks.finish(TaskCategory.EXPLORER)
             self.assertEqual(self.window.selected_hit(), file)
             self.window.present(text="wt", scope=self.root, explorer_view=(11, 22))
             self.window.open_selected()
             self.assertIs(self.controller.search.pending, PendingAction.OPEN)
-            self.tasks.finish(TaskCategory.SEARCH)
+            self.tasks.finish(TaskCategory.EXPLORER)
             self.tasks.finish(TaskCategory.ACTION)
             run.assert_called_once_with(EXPLORER_TERMINAL, self.root)
             self.launch.assert_not_called()
@@ -2764,7 +2769,7 @@ class UiFlowTest(unittest.TestCase):
         self.window.present(text="report", scope=self.root)
         self.window.set_kind(ItemKind.FILE)
         self.controller.search.run()
-        self.tasks.finish(TaskCategory.SEARCH)
+        self.tasks.finish(TaskCategory.EXPLORER)
         self.assertEqual(self.window.results.count(), 2)
 
     def _assert_search_continues(self) -> None:
@@ -2793,7 +2798,7 @@ class UiFlowTest(unittest.TestCase):
 
         with patch.object(ExcludeFolderDialog, "exec", cancel):
             c.exclude_folder(self.root / "noise", is_folder=True)
-        self.tasks.finish(TaskCategory.SEARCH)
+        self.tasks.finish(TaskCategory.EXPLORER)
         self._assert_search_continues()
         self.assertIs(c.settings, settings)
         self.assertEqual(self.window.results.count(), 2)
@@ -2808,7 +2813,7 @@ class UiFlowTest(unittest.TestCase):
 
         with patch.object(ExcludeFolderDialog, "exec", choose), patch.object(c, "_start_monitor"):
             c.exclude_folder(self.root / "noise", is_folder=True)
-        self.tasks.finish(TaskCategory.SEARCH)
+        self.tasks.finish(TaskCategory.EXPLORER)
         self._assert_search_continues()
         self.assertEqual(c.settings.excluded_paths[-1], str(self.root / "noise"))
         self.assertEqual(self.window.selected_hit().item.path, self.root / "report-keep.txt")
@@ -2835,7 +2840,7 @@ class UiFlowTest(unittest.TestCase):
         ):
             c.exclude_folder(self.root / "noise", is_folder=True)
         error.assert_called_once()
-        self.tasks.finish(TaskCategory.SEARCH)
+        self.tasks.finish(TaskCategory.EXPLORER)
         self._assert_search_continues()
         self.assertIs(c.settings, settings)
 

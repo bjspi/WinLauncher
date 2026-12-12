@@ -33,7 +33,7 @@ opened ones among them; ticked suggestions fill in the dialog's fields. Each roo
 folder is itself an entry, so `D:\Projects` is found by name; drive roots have no name and are not listed, and an Explorer
 folder outside every root only lends its scope. Typing in such a folder lists its direct
 entries live and scans its subfolders for deeper matches until the next full scan drops
-them: at most 20,000 entries, then the scan stops and publishes what it found, keeping
+them. After visiting 20,000 entries (including exclusions) the scan publishes what it found, keeping
 the rows of search folders inside that it did not reach. On a share or mapped network
 drive it is not scanned at all unless **Subfolders on network drives** under
 Settings → Explorer & dialogs (`explorer_scan_network`, default false) is on; search
@@ -428,7 +428,7 @@ path or folder priority when immediate subtree suppression is required.
 
 In combined score order, high results precede normal results regardless of numeric
 score; low results follow both. With the default `low:false`, low results appear
-only when there are no normal/high matches. In text-only mode high and normal share
+only when there are no normal/high matches across the entire search, including both live and catalog results in Explorer. In text-only mode high and normal share
 one band; explicit alphabetical/date order also ignores their distinction. The
 configured display limit, 10–200 (default 60), is applied after candidate ranking.
 

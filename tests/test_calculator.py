@@ -57,6 +57,8 @@ class CalculatorTest(unittest.TestCase):
             {
                 "1,5 * 3": "4,5",
                 "sqrt(2,25)": "1,5",
+                "min(1)": "1",
+                "max(1.5)": "1.5",
                 "max(1, 5, 3)": "5",
                 "max(1,5; 2)": "2",
                 "min(4;2)": "2",

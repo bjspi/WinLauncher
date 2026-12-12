@@ -20,8 +20,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 
+from winlauncher.catalog import storage
 from winlauncher.catalog.exclusions import ExclusionPolicy
-from winlauncher.catalog.model import ItemKind, path_key
+from winlauncher.catalog.model import ItemKind
 from winlauncher.catalog.priority import PriorityDecision
 from winlauncher.catalog.store import CatalogStore
 from winlauncher.search.candidates import Candidate, read_candidates
@@ -134,14 +135,18 @@ class _ExclusionCheck:
     visible even when a marker would exclude their contents from the catalog.
     """
 
-    def __init__(self, exclusions: ExclusionPolicy, direct_entries: bool):
+    def __init__(self, exclusions: ExclusionPolicy, direct_entries: bool, skip_parent: Path | None):
         self.exclusions = exclusions
         self.direct_entries = direct_entries
+        self.skip_parent = skip_parent
 
     def __call__(self, path_text: str, directory: bool, application: bool) -> bool:
         if self.direct_entries and directory:
             return True
-        return self.exclusions.allows(Path(path_text), directory=directory, application=application)
+        path = Path(path_text)
+        if self.skip_parent is not None and path.parent == self.skip_parent:
+            return False  # Do not let stale direct rows take a place in the subfolder heap.
+        return self.exclusions.allows(path, directory=directory, application=application)
 
     def allows(self, candidate: Candidate) -> bool:
         directory = candidate.kind == ItemKind.FOLDER
@@ -184,23 +189,27 @@ class SearchService:
         Subfolder matches come from the catalog and always rank below every direct
         entry; the catalog's copies of direct entries are left out.
         """
+        if cancel is not None and cancel.is_set():
+            return []
+        storage.require_drive(folder)
         candidates = list(directory_candidates(folder, cancel))
         direct = self._rank(query, settings, cancel, candidates)
         if cancel is not None and cancel.is_set():
             return []
-        folder_key = path_key(folder)
-        deeper = [
-            hit
-            for hit in self._rank(query, settings, cancel)
-            if path_key(hit.item.path.parent) != folder_key
-        ]
+        if len(direct) == settings.max_results and (
+            query.include_low_priority or not direct[0].low_priority
+        ):
+            return direct
+        deeper = self._rank(query, settings, cancel)
+        if cancel is not None and cancel.is_set():
+            return []
         logger.info(
             "Explorer search: entries=%d direct_hits=%d deeper_hits=%d",
             len(candidates),
             len(direct),
             len(deeper),
         )
-        return [*direct, *deeper][: settings.max_results]
+        return _hide_fallbacks_unless_needed([*direct, *deeper], query)[: settings.max_results]
 
     def _rank(
         self,
@@ -221,7 +230,8 @@ class SearchService:
             content_search,
         )
         direct_entries = query.explorer and candidates is not None
-        check = _ExclusionCheck(settings.exclusions(), direct_entries)
+        skip_parent = query.scope if query.explorer and candidates is None else None
+        check = _ExclusionCheck(settings.exclusions(), direct_entries, skip_parent)
         if native is not None:
             try:
                 return self._rank_native(native, query, settings, cancel, candidates, check)

@@ -191,7 +191,7 @@ def literal_patterns(patterns: Iterable[str]) -> tuple[re.Pattern[str], ...]:
 def rank_items(
     plugin_id: str,
     label: str,
-    items: Sequence[SearchableItem],
+    items: Iterable[SearchableItem],
     query: SearchQuery,
     *,
     boost: int = 0,
@@ -208,7 +208,7 @@ def rank_items(
     """
     if cancel is not None and cancel.is_set():
         return []
-    entries = _without_excluded(_in_period(items, query), query)
+    entries = _without_excluded(_in_period(_checked_items(items, cancel), query), query)
     order = hit_order(query.sort)
     if not query.terms:
         listed = (
@@ -218,11 +218,13 @@ def rank_items(
             for entry in entries
         )
         if query.sort == SortOrder.SCORE:
-            return list(islice(listed, limit))
-        return heapq.nsmallest(limit, listed, key=order)
+            results = list(islice(listed, limit))
+        else:
+            results = heapq.nsmallest(limit, listed, key=order)
+        return [] if cancel is not None and cancel.is_set() else results
     loose = _loose_terms(query, literal)
     hits = []
-    for entry in _candidates(entries, query, loose, cancel):
+    for entry in _candidates(entries, query, loose):
         text = _text_relevance(entry, query, loose)
         if text is None:
             continue
@@ -292,7 +294,6 @@ def _candidates(
     items: Iterable[SearchableItem],
     query: SearchQuery,
     loose: frozenset[str],
-    cancel: threading.Event | None = None,
 ) -> Iterator[SearchableItem]:
     """The items that can possibly match, decided by one cheap test per term.
 
@@ -308,6 +309,15 @@ def _candidates(
         test = _candidate_test(term, term in loose)
         if test is not None:
             tests.append(test)
+    for entry in items:
+        if all(test(entry.searchable) for test in tests):
+            yield entry
+
+
+def _checked_items(
+    items: Iterable[SearchableItem], cancel: threading.Event | None
+) -> Iterator[SearchableItem]:
+    """Check before any filter, even when every item is excluded or undated."""
     deadline = time.perf_counter() + CHECKPOINT_INTERVAL_S
     for entry in items:
         if time.perf_counter() >= deadline:
@@ -315,8 +325,7 @@ def _candidates(
             deadline = time.perf_counter() + CHECKPOINT_INTERVAL_S
         if cancel is not None and cancel.is_set():
             return
-        if all(test(entry.searchable) for test in tests):
-            yield entry
+        yield entry
 
 
 def _candidate_test(term: str, fuzzy: bool) -> Callable[[str], bool] | None:

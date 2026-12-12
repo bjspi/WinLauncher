@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from dataclasses import asdict, dataclass, field, fields
 from enum import StrEnum
 from pathlib import Path
@@ -317,11 +318,14 @@ class Settings:
     def _validate_paths(self) -> None:
         if not all(Path(p).is_absolute() for p in (*self.roots, *self.excluded_paths)):
             raise ValueError("Search roots and excluded paths must be absolute.")
-        if not all(Path(rule.path).is_absolute() for rule in self.folder_priorities):
+        if not all(
+            isinstance(rule.path, str) and Path(rule.path).is_absolute()
+            for rule in self.folder_priorities
+        ):
             raise ValueError("Priority folders must be absolute paths.")
         low, high = FOLDER_DEPTH_RANGE
         for rule in self.folder_depths:
-            if not Path(rule.path).is_absolute():
+            if not isinstance(rule.path, str) or not Path(rule.path).is_absolute():
                 raise ValueError("Folder depths must name absolute paths.")
             if type(rule.levels) is not int or not low <= rule.levels <= high:
                 raise ValueError(f"A folder's depth must be {low} to {high} levels.")
@@ -389,7 +393,11 @@ class Settings:
         for rule in self.attribute_priorities:
             if type(rule.mask) is not int or rule.mask <= 0:
                 raise ValueError("Attribute priority masks must be positive integers.")
+        if not all(isinstance(rule.extension, str) for rule in self.extension_priorities):
+            raise ValueError("Priority extensions must be text.")
         for rule in self.name_priorities:
+            if not isinstance(rule.pattern, str):
+                raise ValueError("Filename priority patterns must be text.")
             if type(rule.files) is not bool or type(rule.folders) is not bool:
                 raise ValueError("Filename rule files/folders flags must be JSON booleans.")
         self.priorities()  # Compiles filename expressions; raises ValueError if invalid.
@@ -546,7 +554,15 @@ class SettingsFile:
     def save(self, settings: Settings) -> None:
         """Write atomically so a crash never leaves a truncated settings file."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix(".tmp")
         text = json.dumps(asdict(settings), ensure_ascii=False, indent=2)
-        temporary.write_text(text, encoding="utf-8")
-        temporary.replace(self.path)
+        stream = tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=self.path.parent, suffix=".tmp", delete=False
+        )
+        temporary = Path(stream.name)
+        try:
+            with stream:
+                stream.write(text)
+            temporary.replace(self.path)
+        except OSError:
+            temporary.unlink(missing_ok=True)
+            raise

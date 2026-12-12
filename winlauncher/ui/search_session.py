@@ -495,6 +495,8 @@ def _task_category(query: LauncherQuery) -> TaskCategory:
     if isinstance(query, PluginQuery) and query.live:
         return TaskCategory.LIVE_SEARCH
     files = _file_query(query)
+    if files is not None and files.explorer:
+        return TaskCategory.EXPLORER
     navigates = files is not None and files.navigation is not None
     return TaskCategory.NAVIGATION if navigates else TaskCategory.SEARCH
 

@@ -193,6 +193,20 @@ class BusinessRulesTest(unittest.TestCase):
         self.assertFalse(self.hits("new-"))
         self.assertTrue(self.hits("original"))
 
+    def test_cancellation_during_final_staging_prevents_publication(self):
+        self.file("new.txt")
+        cancel = threading.Event()
+        stage = self.store.stage
+
+        def cancel_after_write(connection, rows):
+            stage(connection, rows)
+            cancel.set()
+
+        with patch.object(self.store, "stage", cancel_after_write):
+            report = self.indexer.scan(self.settings, cancel=cancel)
+        self.assertTrue(report.cancelled)
+        self.assertEqual(self.store.count(), 0)
+
     def test_pre_cancelled_empty_scan_cannot_erase_catalog(self):
         self.file("original.txt")
         self.scan()
@@ -717,6 +731,9 @@ class BusinessRulesTest(unittest.TestCase):
         self.assertNotIn("TFB/DupProFiles/site/wp-content/plugins/big/plugin.php", indexed)
         self.scan()  # A second full scan keeps the inner rows with their own source.
         self.assertEqual(self.indexed(), indexed)
+        for folder in (self.root, self.root / "TFB/DupProFiles"):
+            self.scan(scope=folder)
+            self.assertEqual(self.indexed(), indexed)
 
     def test_changes_below_the_depth_stay_out(self):
         self.limited(2)
@@ -832,9 +849,17 @@ class BusinessRulesTest(unittest.TestCase):
         with patch("winlauncher.catalog.indexer.OUTSIDE_SCOPE_ENTRY_LIMIT", 10):
             report = self.indexer.scan(settings, scope=self.root / "outside")
         self.assertFalse(report.cancelled)
-        self.assertEqual(report.entries, 10)
+        self.assertEqual(report.entries + report.skipped, 10)
         # The search folder inside, which the scan may not have reached, keeps its rows.
         self.assertEqual([hit.item.path for hit in self.hits("kept", settings)], [docs])
+
+    def test_excluded_entries_consume_the_explorer_scan_budget(self):
+        for number in range(5):
+            self.file(f"outside/{number}.skip")
+        settings = replace(self.settings, roots=(), excluded_patterns=("*.skip",))
+        with patch("winlauncher.catalog.indexer.OUTSIDE_SCOPE_ENTRY_LIMIT", 2):
+            report = self.indexer.scan(settings, scope=self.root / "outside")
+        self.assertEqual((report.entries, report.skipped), (0, 2))
 
     def test_an_explorer_folder_on_the_network_is_not_scanned_unless_allowed(self):
         self.file("share/sub/report.txt")
@@ -936,6 +961,22 @@ class BusinessRulesTest(unittest.TestCase):
         self.assertIn(deep, paths)
         unscoped = [hit.item.path for hit in self.hits("report")]
         self.assertEqual(unscoped[0], deep)
+
+    def test_explorer_fallbacks_do_not_hide_normal_hits_below_the_folder(self):
+        for number in range(10):
+            self.file(f"report-{number}.bak")
+        preferred = self.file("archive/report.txt")
+        self.scan()
+        settings = replace(
+            self.settings,
+            max_results=10,
+            extension_priorities=(ExtensionPriority("bak", 0, "low"),),
+        )
+        query = replace(parse_query("report", self.root), explorer=True)
+        self.assertEqual([h.item.path for h in self.search.search(query, settings)], [preferred])
+        included = self.search.search(replace(query, include_low_priority=True), settings)
+        self.assertEqual(len(included), 10)
+        self.assertTrue(all(hit.low_priority for hit in included))
 
     def test_explorer_live_folder_names_override_markers_without_indexing_contents(self):
         self.file("toolbox-cli/.nobackup", "")

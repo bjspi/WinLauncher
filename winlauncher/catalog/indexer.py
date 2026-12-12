@@ -237,16 +237,15 @@ class _ScanSession:
         cancel: threading.Event,
         nested_source_keys: frozenset[str] = frozenset(),
         *,
-        keep_nested_rows: bool = True,
         entry_limit: int | None = None,
     ):
         self.rules = _EntryRules(settings)
         self.rows = rows
         self.entry_limit = entry_limit
+        self.visited = 0
         self.outcome = _ScanOutcome()
         self.cancel = cancel
         self.nested_source_keys = nested_source_keys
-        self.keep_nested_rows = keep_nested_rows
         # Code projects listed with their top level only; see `_inside_project`.
         self.project_top_level = settings.code_projects_top_level
         self._projects: dict[str, bool] = {}  # Folder key: holds a project marker.
@@ -257,16 +256,19 @@ class _ScanSession:
 
     @property
     def full(self) -> bool:
-        """Whether the scan staged as many entries as it may; it then publishes them."""
-        return self.entry_limit is not None and self.rows.count >= self.entry_limit
+        """Whether the scan exhausted its visit budget, including excluded entries."""
+        return self.entry_limit is not None and self.visited >= self.entry_limit
 
     def report(self, *, cancelled: bool) -> ScanReport:
         return self.outcome.report(self.rows.count, cancelled=cancelled)
 
-    def finish_staging(self) -> None:
+    def finish_staging(self) -> bool:
         """Write the last partial batch, then keep old rows the scan could not replace."""
+        if self.cancelled:
+            return False
         self.rows.flush()
         self.rows.retain_previous(self.outcome.retained_paths)
+        return not self.cancelled
 
     def scan_tree(self, root: Path, source: CatalogSource, *, configured: bool) -> None:
         """Scan `root` below `source`; `configured` says the user chose the source."""
@@ -340,6 +342,7 @@ class _ScanSession:
                 for entry in entries:
                     if self.cancelled or self.full:
                         break
+                    self.visited += 1
                     project = project or is_project_marker(entry.name)
                     subfolder = self._visit(entry, source)
                     if subfolder is not None:
@@ -358,8 +361,7 @@ class _ScanSession:
     def _visit(self, entry: os.DirEntry, source: CatalogSource) -> Path | None:
         path = long_paths.ordinary_path(entry.path)
         if path_key(path) in self.nested_source_keys:
-            if self.keep_nested_rows:
-                self._retain_nested_source(path)
+            self.outcome.skip()
             return None
         try:
             directory = entry.is_dir(follow_symlinks=False)
@@ -404,16 +406,6 @@ class _ScanSession:
             except OSError:
                 self._projects[key] = False
         return self._projects[key]
-
-    def _retain_nested_source(self, root: Path) -> None:
-        self.outcome.skip()
-        try:
-            allowed = self.rules.allows_scope(root, root)
-        except OSError as exc:
-            self.outcome.failure(root, "Cannot read", exc)
-            return
-        if allowed:
-            self.outcome.retain(root)
 
     def _file_item(self, path: Path, source: CatalogSource) -> CatalogItem | None:
         if not source.lists(path) or self._inside_project(path.parent, source):
@@ -473,9 +465,8 @@ class CatalogIndexer:
                 if session.cancelled:
                     break
                 session.refresh_file(path, owning_source(path.parent, sources))
-            if session.cancelled:
+            if not session.finish_staging():
                 return session.report(cancelled=True)
-            session.finish_staging()
             self.store.publish_files(connection, paths)
         return session.report(cancelled=False)
 
@@ -495,16 +486,15 @@ class CatalogIndexer:
         )
         with self.store.snapshot() as connection:
             rows = _StagedRows(self.store, connection, progress)
-            session = _ScanSession(settings, rows, cancel, nested, keep_nested_rows=False)
+            session = _ScanSession(settings, rows, cancel, nested)
             for source in sources:
                 session.scan_tree(source.root, source, configured=True)
             active = {source.id for source in sources}
             if settings.index_apps:
                 session.scan_applications(applications)
                 active.add(REGISTRY_SOURCE)
-            if session.cancelled:
-                return session.report(cancelled=True)  # The previous catalog stays untouched.
-            session.finish_staging()
+            if not session.finish_staging():
+                return session.report(cancelled=True)
             # Unavailable sources keep their previous snapshot instead of being emptied.
             unavailable = session.outcome.unavailable_sources
             self.store.publish(
@@ -537,14 +527,14 @@ class CatalogIndexer:
             rows = _StagedRows(self.store, connection, progress)
             session = _ScanSession(settings, rows, cancel, nested_source_keys, entry_limit=limit)
             session.scan_tree(scope, owner, configured=configured)
-            if session.cancelled:
-                return session.report(cancelled=True)
             if session.full:
                 logger.info("Explorer folder scan stopped after %d entries: %s", limit, scope)
-                # Search folders inside that the scan did not reach keep their rows.
-                for source in sources:
-                    if is_within(source.root, scope):
-                        session.outcome.retain(source.root)
-            session.finish_staging()
+            # Depth, project pruning or the entry budget may hide a nested source
+            # from traversal. Its rows belong to that source's own repair.
+            for source in sources:
+                if source != owner and is_within(source.root, scope):
+                    session.outcome.retain(source.root)
+            if not session.finish_staging():
+                return session.report(cancelled=True)
             self.store.publish_subtree(connection, scope)
         return session.report(cancelled=False)

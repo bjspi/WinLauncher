@@ -177,7 +177,7 @@ class IndexScheduler(QObject):
                 application_roots=roots,
                 applications=registered_applications() if full and settings.index_apps else (),
                 cancel=job.cancel,
-                progress=self.progress.emit,
+                progress=self.progress.emit if full else None,
             )
         return report, self.store.count()
 

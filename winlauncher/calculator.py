@@ -439,7 +439,10 @@ class _Parser:
         function, least, most = _NUMERIC[name]
         if len(arguments) < least or (most is not None and len(arguments) > most):
             raise CalculationError(f"Wrong number of arguments for {name}().")
-        return _Value(function(*(argument.numeric() for argument in arguments)))
+        numbers = [argument.numeric() for argument in arguments]
+        if name in ("min", "max"):
+            return _Value(function(numbers))
+        return _Value(function(*numbers))
 
     def arguments(self, *, multiple: bool) -> list[_Value]:
         """Comma-separated, unless a `;` separates them and commas are decimal commas."""

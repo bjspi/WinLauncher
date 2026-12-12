@@ -47,8 +47,6 @@ from winlauncher.plugins.config import PluginConfig, PluginCopy
 from winlauncher.plugins.host import CACHE_FILE, CommandDialogs, ItemMenu, PluginHost
 from winlauncher.plugins.registry import Discovery, PluginSource, discover_plugins
 from winlauncher.plugins.search import (
-    CHECKPOINT_INTERVAL_S,
-    CHECKPOINT_PAUSE_S,
     KeywordTarget,
     PluginHit,
     PluginQuery,
@@ -303,9 +301,7 @@ class CandidatePrePassTest(unittest.TestCase):
         prepared = searchable_items(items)
         if not skip_pre_pass:
             return rank_items("p", "P", prepared, query(text), limit=50)
-        with patch(
-            "winlauncher.plugins.search._candidates", side_effect=lambda items, q, f, c: items
-        ):
+        with patch("winlauncher.plugins.search._candidates", side_effect=lambda items, q, f: items):
             return rank_items("p", "P", prepared, query(text), limit=50)
 
     def test_the_pre_pass_never_changes_a_result(self):
@@ -344,55 +340,22 @@ class CandidatePrePassTest(unittest.TestCase):
                         [(h.item.key, round(h.score, 6), h.reason) for h in every],
                     )
 
-    def test_filtering_stops_when_cancelled_even_without_candidates(self):
-        prepared = searchable_items([ANNA, BERND, TEAM])
-        cancel = threading.Event()
-        checked = []
-
-        def reject_and_cancel(text: str) -> bool:
-            checked.append(text)
-            cancel.set()
-            return False
-
-        with patch("winlauncher.plugins.search._candidate_test", return_value=reject_and_cancel):
-            with patch("winlauncher.plugins.search._text_relevance") as match:
-                self.assertEqual(
-                    rank_items("p", "P", prepared, query("zz"), limit=10, cancel=cancel), []
-                )
-                match.assert_not_called()
-                self.assertEqual(len(checked), 1)
-
-    def test_cancellation_discards_hits_already_ranked(self):
-        prepared = searchable_items([ANNA, TEAM])
+    def test_cancellation_stops_before_filters_and_discards_partial_hits(self):
+        entry = searchable_items([ANNA])[0]
         cancel = threading.Event()
 
-        def match_and_cancel(*args: object) -> tuple[float, str]:
+        def entries():
+            yield entry
             cancel.set()
-            return 100, "Match"
+            yield entry
+            self.fail("Kept reading a cancelled search")
 
-        with patch(
-            "winlauncher.plugins.search._text_relevance", side_effect=match_and_cancel
-        ) as match:
-            self.assertEqual(
-                rank_items("p", "P", prepared, query("anna"), limit=10, cancel=cancel), []
-            )
-            self.assertEqual(match.call_count, 1)
-
-    def test_filtering_and_matching_share_timed_checkpoints(self):
-        prepared = searchable_items([ANNA, BERND])
-        # Matching the first item spends the budget; the next candidate yields,
-        # including when every item is rejected by the filter.
-        for text in ("anna", "zz"):
+        for text in ("anna", "zz", "date:today", "anna -anna", "sort:name"):
             with self.subTest(text=text):
-                with (
-                    patch(
-                        "winlauncher.plugins.search.time.perf_counter",
-                        side_effect=[0, 0, CHECKPOINT_INTERVAL_S, CHECKPOINT_INTERVAL_S],
-                    ),
-                    patch("winlauncher.plugins.search.time.sleep") as sleep,
-                ):
-                    rank_items("p", "P", prepared, query(text), limit=10)
-                    sleep.assert_called_once_with(CHECKPOINT_PAUSE_S)
+                cancel.clear()
+                self.assertEqual(
+                    rank_items("p", "P", entries(), query(text), limit=10, cancel=cancel), []
+                )
 
     def test_a_plugin_declares_which_terms_name_its_items(self):
         """`TKT` has no digit, so only the plugin knows it is a ticket prefix."""
