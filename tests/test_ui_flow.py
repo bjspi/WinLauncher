@@ -19,7 +19,7 @@ from ui_support import LauncherTest
 
 from winlauncher.calculator import Calculation
 from winlauncher.catalog import long_paths
-from winlauncher.catalog.model import CatalogItem, ItemKind
+from winlauncher.catalog.model import CatalogItem, FolderDepth, ItemKind
 from winlauncher.platform.changes import FileChange, FolderChange, WatchFailed, WatchRestored
 from winlauncher.platform.gesture import InputUnavailable
 from winlauncher.search.query_parser import parse_query
@@ -291,6 +291,24 @@ class SearchFlowTest(LauncherTest):
         self.assertIsNone(self.indexing.running)
         self.assertTrue(self.indexing.periodic.isSingleShot())
         self.assertTrue(self.indexing.periodic.isActive())
+
+    def test_repair_batch_preserves_nested_sources_and_warms_once(self):
+        child = self.root / "nested"
+        child.mkdir()
+        self.controller.settings = replace(
+            self.controller.settings,
+            roots=(str(self.root), str(child)),
+            folder_depths=(FolderDepth(str(self.root), 1),),
+        )
+        before = self.tasks.count(TaskCategory.PREFETCH)
+        for folder in (child, self.root):
+            self.indexing.mark_folder_dirty(folder)
+        self.indexing.run_pending()
+        self.tasks.finish(TaskCategory.INDEX)
+        self.assertEqual(self.indexing.running.folder, child)
+        self.assertEqual(self.tasks.count(TaskCategory.PREFETCH), before)
+        self.tasks.finish(TaskCategory.INDEX)
+        self.assertEqual(self.tasks.count(TaskCategory.PREFETCH), before + 1)
 
     def test_watcher_errors_do_not_schedule_scans_and_file_events_do_not_recurse(self):
         c = self.controller

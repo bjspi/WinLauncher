@@ -10,11 +10,12 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from winlauncher.catalog.indexer import SCAN_BATCH_SIZE
+from winlauncher.catalog.indexer import SCAN_BATCH_SIZE, CatalogIndexer
 from winlauncher.catalog.model import CatalogItem, CatalogSource, ItemKind
 from winlauncher.catalog.store import CatalogStore
 from winlauncher.search.query_parser import parse_query
@@ -67,8 +68,42 @@ def time_query(service: SearchService, text: str, settings: Settings) -> dict[st
     return {"median_ms": round(statistics.median(timings), 2), "results": len(hits)}
 
 
+def explorer_benchmark(base: Path, entries: int) -> dict:
+    """Compare repeated typing with and without a warm local directory listing."""
+    folder = base / "library"
+    folder.mkdir()
+    for number in range(entries):
+        (folder / f"report-{number:05}.txt").touch()
+    store = CatalogStore(base / "catalog.sqlite3")
+    settings = Settings(roots=(str(folder),), index_apps=False, index_windows_tools=False)
+    CatalogIndexer(store).scan(settings)
+    service = SearchService(store)
+    results = {}
+    for text in ("report", "missing"):
+        query = replace(parse_query(text, folder), explorer=True)
+        service.search(query, settings)
+        for warm in (False, True):
+            timings = []
+            for _ in range(5):
+                if not warm:
+                    service.explorer.clear()
+                started = time.perf_counter()
+                hits = service.search(query, settings)
+                timings.append((time.perf_counter() - started) * 1000)
+            results[f"{text} {'warm' if warm else 'cold'}"] = {
+                "median_ms": round(statistics.median(timings), 2),
+                "results": len(hits),
+            }
+    return results
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--explorer",
+        action="store_true",
+        help="Create real empty files and measure repeated local Explorer searches",
+    )
     parser.add_argument("--entries", type=int, default=50000)
     parser.add_argument("--engine", choices=("python", "native"), default="python")
     parser.add_argument("--phase", choices=("rows", "sqlite", "memory"), default="memory")
@@ -85,6 +120,9 @@ def main() -> None:
     os.environ["WINLAUNCHER_NATIVE_PHASE"] = args.phase
     with tempfile.TemporaryDirectory(prefix="winlauncher-benchmark-") as temporary:
         root = Path(temporary)
+        if args.explorer:
+            print(json.dumps(explorer_benchmark(root, args.entries), indent=2))
+            return
         for index in range(args.directories):
             (root / f"team-{index}").mkdir()
         store = CatalogStore(root / "catalog.sqlite3")

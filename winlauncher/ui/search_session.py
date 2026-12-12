@@ -317,6 +317,7 @@ class SearchSession(QObject):
         self.debounce.stop()
         self.prefetch_later.stop()  # Renewed right below.
         self._abandon_running()
+        self.service.explorer.clear()
         self.prefetch_start_list()
 
     def close(self) -> None:
@@ -325,6 +326,7 @@ class SearchSession(QObject):
         self.debounce.stop()
         self.prefetch_later.stop()
         self._abandon_running()
+        self.service.explorer.clear()
         if self.prefetching is not None:
             self.prefetching.set()
 

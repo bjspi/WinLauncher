@@ -16,17 +16,17 @@ import itertools
 import logging
 import threading
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import ModuleType
 
 from winlauncher.catalog import storage
 from winlauncher.catalog.exclusions import ExclusionPolicy
 from winlauncher.catalog.model import ItemKind
-from winlauncher.catalog.priority import PriorityDecision
+from winlauncher.catalog.priority import PriorityDecision, SearchPriority
 from winlauncher.catalog.store import CatalogStore
 from winlauncher.search.candidates import Candidate, read_candidates
-from winlauncher.search.explorer import directory_candidates
+from winlauncher.search.explorer import ExplorerDirectory
 from winlauncher.search.native_engine import (
     log_native_failure,
     native_availability,
@@ -163,6 +163,7 @@ class SearchService:
         variables, such as the Windows known folders; the platform layer supplies them."""
         self.store = store
         self.folder_names = folder_names
+        self.explorer = ExplorerDirectory()
 
     def search(
         self, query: SearchQuery, settings: Settings, *, cancel: threading.Event | None = None
@@ -174,7 +175,7 @@ class SearchService:
             )
         if query.explorer and query.scope is not None:
             return self._search_explorer_folder(query, query.scope, settings, cancel)
-        return self._rank(query, settings, cancel)
+        return _hide_fallbacks_unless_needed(self._rank(query, settings, cancel), query)
 
     def _search_explorer_folder(
         self,
@@ -192,15 +193,17 @@ class SearchService:
         if cancel is not None and cancel.is_set():
             return []
         storage.require_drive(folder)
-        candidates = list(directory_candidates(folder, cancel))
-        direct = self._rank(query, settings, cancel, candidates)
+        candidates = self.explorer.candidates(folder, query, cancel)
+        if cancel is not None and cancel.is_set():
+            return []
+        direct = self._explorer_hits(query, settings, cancel, candidates)
         if cancel is not None and cancel.is_set():
             return []
         if len(direct) == settings.max_results and (
             query.include_low_priority or not direct[0].low_priority
         ):
             return direct
-        deeper = self._rank(query, settings, cancel)
+        deeper = self._explorer_hits(query, settings, cancel, None)
         if cancel is not None and cancel.is_set():
             return []
         logger.info(
@@ -210,6 +213,26 @@ class SearchService:
             len(deeper),
         )
         return _hide_fallbacks_unless_needed([*direct, *deeper], query)[: settings.max_results]
+
+    def _explorer_hits(
+        self,
+        query: SearchQuery,
+        settings: Settings,
+        cancel: threading.Event | None,
+        candidates: list[Candidate] | None,
+    ) -> list[SearchHit]:
+        hits = self._rank(query, settings, cancel, candidates)
+        if query.include_low_priority:
+            return hits
+        # Folders sort first. A full heap containing fallback folders can hide
+        # regular files. Only then repeat the pass with low rules excluded.
+        if len(hits) == settings.max_results and any(
+            hit.low_priority and hit.item.kind == ItemKind.FOLDER for hit in hits
+        ):
+            preferred = self._rank(query, _without_low_priority(settings), cancel, candidates)
+            if preferred:
+                return preferred
+        return _hide_fallbacks_unless_needed(hits, query)
 
     def _rank(
         self,
@@ -267,8 +290,7 @@ class SearchService:
         )
         if cancel is not None and cancel.is_set():
             return []
-        hits = [ranking.hit(candidate.to_item()) for candidate, ranking in kept]
-        return _hide_fallbacks_unless_needed(hits, query)
+        return [ranking.hit(candidate.to_item()) for candidate, ranking in kept]
 
     def _rank_python(
         self,
@@ -300,7 +322,7 @@ class SearchService:
                 best.add(key, candidate, ranking)
         if cancel is not None and cancel.is_set():
             return []
-        return _hide_fallbacks_unless_needed(best.hits(), query)
+        return best.hits()
 
     def _candidates(
         self, query: SearchQuery, cancel: threading.Event | None
@@ -310,6 +332,24 @@ class SearchService:
             return literal
         fuzzy = read_candidates(self.store, query, fuzzy=True, cancel=cancel)
         return itertools.chain(literal, fuzzy)
+
+
+def _without_low_priority(settings: Settings) -> Settings:
+    def exclude_low(rules: tuple) -> tuple:
+        return tuple(
+            replace(rule, search_priority=SearchPriority.IGNORED)
+            if rule.search_priority == SearchPriority.LOW
+            else rule
+            for rule in rules
+        )
+
+    return replace(
+        settings,
+        folder_priorities=exclude_low(settings.folder_priorities),
+        name_priorities=exclude_low(settings.name_priorities),
+        extension_priorities=exclude_low(settings.extension_priorities),
+        attribute_priorities=exclude_low(settings.attribute_priorities),
+    )
 
 
 def _hide_fallbacks_unless_needed(hits: list[SearchHit], query: SearchQuery) -> list[SearchHit]:

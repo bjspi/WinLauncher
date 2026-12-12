@@ -20,7 +20,11 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from winlauncher.catalog.indexer import CatalogIndexer
 from winlauncher.catalog.model import ScanReport, is_within
 from winlauncher.catalog.store import CatalogStore
-from winlauncher.platform.shell import indexed_application_roots, registered_applications
+from winlauncher.platform.shell import (
+    application_root_paths,
+    indexed_application_roots,
+    registered_applications,
+)
 from winlauncher.platform.store_apps import store_app_folder, sync_store_apps
 from winlauncher.platform.windows_tools import sync_windows_tools, windows_tools_folder
 from winlauncher.settings import Settings, WindowsSettingsDetail
@@ -116,6 +120,14 @@ class IndexScheduler(QObject):
     def busy(self) -> bool:
         return self.running is not None
 
+    @property
+    def has_pending_work(self) -> bool:
+        return bool(
+            self.dirty_folders
+            or self.dirty_files
+            or (self.full_scan_pending and not self.full_scan_deferred())
+        )
+
     def run_pending(self) -> None:
         if self._closed or self.busy:
             return
@@ -127,10 +139,23 @@ class IndexScheduler(QObject):
             self._start(self._take_files_job())
 
     def _take_folder_job(self) -> IndexJob:
-        """The shortest dirty path contains no other; repairing it covers its descendants."""
+        """Coalesce descendants except across independently indexed roots."""
         folder = min(self.dirty_folders, key=lambda path: len(str(path)))
-        self.dirty_folders = {path for path in self.dirty_folders if not is_within(path, folder)}
-        self.dirty_files = {path for path in self.dirty_files if not is_within(path, folder)}
+        settings = self.settings()
+        apps = application_root_paths(
+            apps=settings.index_apps, windows_tools=settings.index_windows_tools
+        )
+        nested = [
+            root
+            for root in (*map(Path, settings.roots), *apps)
+            if root != folder and is_within(root, folder)
+        ]
+
+        def covered(path: Path) -> bool:
+            return is_within(path, folder) and not any(is_within(path, root) for root in nested)
+
+        self.dirty_folders = {path for path in self.dirty_folders if not covered(path)}
+        self.dirty_files = {path for path in self.dirty_files if not covered(path)}
         return IndexJob(IndexJobKind.FOLDER, folder=folder)
 
     def _take_files_job(self) -> IndexJob:

@@ -134,7 +134,9 @@ class DirectoryWatcher(threading.Thread):
         events: queue.SimpleQueue[WatchEvent],
         *,
         exclusions: ExclusionPolicy | None = None,
+        optional: bool = False,
     ):
+        self.optional = optional
         super().__init__(name="watch-" + root.name, daemon=True)
         self.root, self.events = root, events
         self.exclusions = exclusions or ExclusionPolicy()
@@ -148,6 +150,11 @@ class DirectoryWatcher(threading.Thread):
 
     def run(self) -> None:
         """Watch until stopped; after a failure, report it and retry periodically."""
+        # Both checks can block on redirected or disconnected drives.
+        if self.optional and not self.root.is_dir():
+            return
+        if not self.exclusions.allows_contents(self.root):
+            return
         while not self._stop_event.is_set():
             try:
                 self._watch()
@@ -235,10 +242,14 @@ class ChangeMonitor:
         roots: tuple[Path, ...],
         events: queue.SimpleQueue[WatchEvent],
         *,
-        exclusions: ExclusionPolicy | None = None,
+        exclusions: ExclusionPolicy,
+        configured: tuple[Path, ...],
     ):
         self.watchers = [
-            DirectoryWatcher(root, events, exclusions=exclusions) for root in _outermost(roots)
+            DirectoryWatcher(
+                root, events, exclusions=exclusions.fresh(), optional=root not in configured
+            )
+            for root in _outermost(roots)
         ]
 
     def start(self) -> None:
@@ -248,8 +259,8 @@ class ChangeMonitor:
     def stop(self) -> None:
         for watcher in self.watchers:
             watcher.stop()
-        for watcher in self.watchers:
-            watcher.join(timeout=1)
+        # Each daemon owns its pending read until Windows acknowledges cancellation.
+        # The controller discards this queue on restart, so it need not wait here.
 
 
 def _outermost(roots: tuple[Path, ...]) -> list[Path]:

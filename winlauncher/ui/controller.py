@@ -42,7 +42,7 @@ from winlauncher.platform.gesture import (
 from winlauncher.platform.git import release_changes
 from winlauncher.platform.known_folders import variable_folders
 from winlauncher.platform.launcher import PACKAGE_PARENT, application_command
-from winlauncher.platform.shell import indexed_application_roots, open_path, shell_folders
+from winlauncher.platform.shell import application_root_paths, open_path, shell_folders
 from winlauncher.platform.startup import StartupShortcut
 from winlauncher.platform.startup_timing import StartupTimings
 from winlauncher.platform.store_apps import store_app_folder
@@ -311,7 +311,9 @@ class LauncherController(QObject):
         return self._search_session_open() and self.window.scope is not None
 
     def _configured_roots(self) -> list[Path]:
-        roots = indexed_application_roots(self.settings)
+        roots = application_root_paths(
+            apps=self.settings.index_apps, windows_tools=self.settings.index_windows_tools
+        )
         return [source.root for source in catalog_sources(self.settings, roots)]
 
     # Keyboard -----------------------------------------------------------------
@@ -427,9 +429,12 @@ class LauncherController(QObject):
         from winlauncher.platform.watcher import ChangeMonitor
 
         settings = self.effective_settings()
-        exclusions = settings.exclusions()
-        roots = tuple(root for root in self._configured_roots() if exclusions.allows_contents(root))
-        self.monitor = ChangeMonitor(roots, self.watch_events, exclusions=exclusions)
+        self.monitor = ChangeMonitor(
+            tuple(self._configured_roots()),
+            self.watch_events,
+            exclusions=settings.exclusions(),
+            configured=tuple(map(Path, settings.roots)),
+        )
         self.monitor.start()
 
     def _stop_monitor(self) -> None:
@@ -440,8 +445,10 @@ class LauncherController(QObject):
     def _drain_watch_events(self) -> None:
         for event in _drain(self.watch_events):
             if isinstance(event, FileChange) and self._is_catalog_path(event.path):
+                self.search.service.explorer.clear(event.path.parent)
                 self.indexing.mark_file_dirty(event.path)
             elif isinstance(event, FolderChange) and self._is_catalog_path(event.folder):
+                self.search.service.explorer.clear(event.folder)
                 self.indexing.mark_folder_dirty(event.folder)
             elif isinstance(event, WatchFailed):
                 self.status.show_problem(
@@ -450,6 +457,7 @@ class LauncherController(QObject):
             elif isinstance(event, WatchRestored):
                 self.status.clear_problem(ProblemTopic.FOLDER_WATCH, event.root)
                 # Changes during the outage were never reported.
+                self.search.service.explorer.clear()
                 self.indexing.mark_folder_dirty(event.root)
         self.indexing.run_pending()
 
@@ -476,7 +484,8 @@ class LauncherController(QObject):
         if not report.cancelled:
             # The prefetch pool runs one task at a time: the start list then uses the
             # fresh index, and the next keystroke never pays for reloading it.
-            self._warm_search_index()
+            if not self.indexing.has_pending_work:
+                self._warm_search_index()
             self.search.refresh()
 
     def _warm_search_index(self) -> None:

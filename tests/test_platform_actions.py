@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import queue
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -134,6 +135,36 @@ class PlatformActionsTest(CatalogTest):
         self.assertFalse(gesture.feed(0xA2, False, 3.10))
 
     @unittest.skipUnless(os.name == "nt", "Windows directory notifications")
+    def test_monitor_returns_while_a_root_is_still_being_checked(self):
+        from winlauncher.catalog.exclusions import ExclusionPolicy
+        from winlauncher.platform.watcher import ChangeMonitor
+
+        checking, release = threading.Event(), threading.Event()
+
+        def probe(_folder):
+            checking.set()
+            return release.wait(5)
+
+        with patch.object(ExclusionPolicy, "allows_contents", side_effect=probe):
+            monitor = ChangeMonitor(
+                (self.root,),
+                queue.SimpleQueue(),
+                exclusions=self.settings.exclusions(),
+                configured=(self.root,),
+            )
+            (watcher,) = monitor.watchers
+            monitor.start()
+            try:
+                self.assertTrue(checking.wait(2))
+                with patch.object(watcher, "join") as join:
+                    monitor.stop()
+                    join.assert_not_called()
+            finally:
+                release.set()
+                monitor.stop()
+                watcher.join(timeout=2)
+            self.assertFalse(watcher.is_alive())
+
     def test_native_watcher_reports_created_file_and_stops(self):
         from winlauncher.platform.changes import FileChange
         from winlauncher.platform.watcher import DirectoryWatcher

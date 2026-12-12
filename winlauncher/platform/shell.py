@@ -58,8 +58,8 @@ def shell_folders() -> dict[str, Path]:
     return named
 
 
-def application_roots(*, apps: bool = True, windows_tools: bool = False) -> tuple[Path, ...]:
-    """Existing application folders.
+def application_root_paths(*, apps: bool, windows_tools: bool) -> tuple[Path, ...]:
+    """Possible application folders, without filesystem probes.
 
     `apps`: the per-user and all-users Start menu program folders and the Store
     app shortcuts. `windows_tools`: the Windows tool and setting shortcuts.
@@ -74,7 +74,13 @@ def application_roots(*, apps: bool = True, windows_tools: bool = False) -> tupl
         folders.append(store_app_folder())
     if windows_tools:
         folders.append(windows_tools_folder())
-    return tuple(folder for folder in folders if folder is not None and folder.is_dir())
+    return tuple(folder for folder in folders if folder is not None)
+
+
+def application_roots(*, apps: bool = True, windows_tools: bool = False) -> tuple[Path, ...]:
+    """Only folders that already exist can be scanned."""
+    paths = application_root_paths(apps=apps, windows_tools=windows_tools)
+    return tuple(folder for folder in paths if folder.is_dir())
 
 
 def indexed_application_roots(settings: Settings) -> tuple[Path, ...]:

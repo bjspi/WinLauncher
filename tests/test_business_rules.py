@@ -455,6 +455,34 @@ class SearchRulesTest(CatalogTest):
         self.assertEqual(len(included), 10)
         self.assertTrue(all(hit.low_priority for hit in included))
 
+    def test_low_priority_folders_cannot_crowd_out_an_ordinary_file(self):
+        for number in range(10):
+            (self.root / f"report-{number}").mkdir()
+        preferred = self.file("report.txt")
+        self.scan()
+        settings = replace(
+            self.settings,
+            max_results=10,
+            name_priorities=(NamePriority("report", 0, "low", files=False),),
+        )
+        query = replace(parse_query("report", self.root), explorer=True)
+        self.assertEqual([h.item.path for h in self.search.search(query, settings)], [preferred])
+
+    def test_explorer_reuses_names_but_reads_size_filters_live(self):
+        path = self.file("report.txt")
+        self.scan()
+        query = replace(parse_query("rep", self.root), explorer=True)
+        with patch.object(long_paths, "scandir", wraps=long_paths.scandir) as listing:
+            self.search.search(query, self.settings)
+            self.search.search(replace(query, terms=("report",)), self.settings)
+            self.assertEqual(listing.call_count, 1)
+            path.write_bytes(b"x" * 100)
+            hits = self.search.search(replace(query, min_size=90), self.settings)
+            self.assertEqual([hit.item.path for hit in hits], [path])
+            self.search.explorer.clear()
+            self.search.search(query, self.settings)
+            self.assertEqual(listing.call_count, 3)
+
     def test_explorer_live_folder_names_override_markers_without_indexing_contents(self):
         self.file("toolbox-cli/.nobackup", "")
         self.file("toolbox-cli/secret-document.txt")
