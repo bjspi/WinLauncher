@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
@@ -51,10 +53,34 @@ class SettingsEdits:
         self.save_status = SaveStatus()
         self.invalid_edits = ""
 
-    def flush(self) -> None:
+    def include_saved_exclusion(self, folder: Path | None, pattern: str | None) -> None:
+        """Keep exclusions saved elsewhere until the dialog builds its Exclusions page."""
+        original = self.original
+        if folder is not None and str(folder) not in original.excluded_paths:
+            original = replace(original, excluded_paths=(*original.excluded_paths, str(folder)))
+        if pattern and pattern not in original.excluded_patterns:
+            original = replace(original, excluded_patterns=(*original.excluded_patterns, pattern))
+        self.original = original
+
+    def finish(self, *, quitting: bool = False) -> bool:
+        """Flush delayed saves and confirm discarding invalid edits on normal close."""
         if self.save_timer.isActive():
             self.save_timer.stop()
             self._save_edits()
+        if (
+            self.invalid_edits
+            and not quitting
+            and not ask(
+                self.parent,
+                "Close without these changes?",
+                f"{self.invalid_edits} Changes are saved only once they are valid.",
+                "Close anyway",
+                kind=WARNING,
+            )
+        ):
+            return False
+        self.invalid_edits = ""
+        return True
 
     def changed(self) -> None:
         self._save_soon(CHANGE_SAVE_MS)

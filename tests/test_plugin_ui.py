@@ -112,7 +112,7 @@ class PluginUiTest(LauncherTest):
     def test_a_plugin_action_runs_on_the_plugin_pool_and_shows_its_message(self):
         hit = next(row for row in self.search("anna") if row.name == "Fake: Anna Schmidt").hit
         action = PluginAction("Greet", lambda item, context: f"Hello {item.name}")
-        with patch("winlauncher.ui.controller.messages.message") as shown:
+        with patch("winlauncher.ui.messages.message") as shown:
             self.controller.results.run_plugin_action(hit, action)
             shown.assert_not_called()
             self.tasks.finish(TaskCategory.PLUGIN)

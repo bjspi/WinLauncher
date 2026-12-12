@@ -23,6 +23,7 @@ from ui_support import DeferredTasks, LauncherTest
 
 from winlauncher.catalog.model import CatalogSource, FolderDepth
 from winlauncher.catalog.priority import FolderPriority
+from winlauncher.platform.changes import FolderChange
 from winlauncher.settings import Settings, settings_from_json
 from winlauncher.ui.controller import LauncherController
 from winlauncher.ui.ranking_settings import format_advanced_rules
@@ -199,9 +200,13 @@ class SettingsFlowTest(LauncherTest):
         c = self.controller
         self.window.set_scope(self.root)
         before = self.tasks.count(TaskCategory.INDEX)
+        stale = self.root / "old"
+        c.folders.events.put(FolderChange(stale))
         with patch.object(c.folders, "start") as monitor:
             c.apply_settings(replace(c.settings, excluded_patterns=("build",)))
         monitor.assert_called_once()
+        c.folders.drain()
+        self.assertNotIn(stale, self.indexing.dirty_folders)
         self.assertEqual(self.tasks.count(TaskCategory.INDEX), before + 1)
         self.assertIsNone(self.window.scope)
 
@@ -351,7 +356,7 @@ class SettingsFlowTest(LauncherTest):
         dialog.edits.save_timer.timeout.emit()
         self.assertEqual(saved, [])
         self.assertIn("not valid JSON", dialog.edits.save_status.text())
-        with patch("winlauncher.ui.settings.ask", return_value=False) as asked:
+        with patch("winlauncher.ui.settings_edits.ask", return_value=False) as asked:
             dialog.reject()
         asked.assert_called_once()
         self.assertTrue(dialog.isVisible())  # Kept open to fix the rules.
@@ -470,7 +475,7 @@ class SettingsFlowTest(LauncherTest):
         startup = c.autostart.shortcut = Mock()
         startup.is_enabled.return_value = False
         startup.set_enabled.side_effect = OSError("Access denied")
-        with patch("winlauncher.ui.controller.messages.message") as warning:
+        with patch("winlauncher.ui.messages.message") as warning:
             c.tray.autostart.trigger()
         warning.assert_called_once()
         self.assertFalse(c.tray.autostart.isChecked())

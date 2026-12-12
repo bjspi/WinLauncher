@@ -37,7 +37,6 @@ from winlauncher.ui.about import open_data_folder, show_log_file
 from winlauncher.ui.bar_placement import BarPlacement
 from winlauncher.ui.commands import CommandList
 from winlauncher.ui.folder_settings import FolderPage
-from winlauncher.ui.messages import WARNING, ask
 from winlauncher.ui.plugin_sources import SourceWatcher
 from winlauncher.ui.plugins import PluginScheduler
 from winlauncher.ui.ranking_settings import RankingPages
@@ -215,16 +214,8 @@ class SettingsDialog(QDialog):
 
     def done(self, result: int) -> None:
         """Save what is still waiting; edits that are not valid are dropped only when asked."""
-        self.edits.flush()
-        if self.edits.invalid_edits and not ask(
-            self,
-            "Close without these changes?",
-            f"{self.edits.invalid_edits} Changes are saved only once they are valid.",
-            "Close anyway",
-            kind=WARNING,
-        ):
+        if not self.edits.finish():
             return
-        self.edits.invalid_edits = ""
         if self.size_file is not None and self.size() != self._opened_size:
             size = {"width": self.width(), "height": self.height()}
             try:
@@ -579,15 +570,7 @@ class SettingsDialog(QDialog):
         It joins the fields, so saving them later keeps it instead of dropping it.
         """
         if self._row("Exclusions") not in self._built:
-            # Its fields read `original` when they are built.
-            original = self.original
-            if folder is not None and str(folder) not in original.excluded_paths:
-                original = replace(original, excluded_paths=(*original.excluded_paths, str(folder)))
-            if pattern and pattern not in original.excluded_patterns:
-                original = replace(
-                    original, excluded_patterns=(*original.excluded_patterns, pattern)
-                )
-            self.edits.original = original
+            self.edits.include_saved_exclusion(folder, pattern)
             return
         if folder is not None:
             self.exclusions.excluded.add_folders([folder])
@@ -614,8 +597,7 @@ class SettingsDialog(QDialog):
 
     def close_at_quit(self) -> None:
         """Close as WinLauncher quits: save valid edits still waiting, drop others unasked."""
-        self.edits.flush()
-        self.edits.invalid_edits = ""
+        self.edits.finish(quitting=True)
         self.reject()
 
     def save_and_restart(self) -> None:
