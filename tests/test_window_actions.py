@@ -25,11 +25,11 @@ from winlauncher.plugins.api import PluginAction, PluginItem
 from winlauncher.plugins.host import ItemMenu
 from winlauncher.plugins.search import PluginHit
 from winlauncher.search.ranking import SearchHit
+from winlauncher.ui.bar_geometry import SHADOW_MARGIN
 from winlauncher.ui.bar_placement import COMPACT_WIDTH, EXPANDED_WIDTH, BarPlacement
 from winlauncher.ui.controller import BAR_PLACEMENT_FILE
 from winlauncher.ui.file_transfer import DROPEFFECT_COPY, DROPEFFECT_MOVE, PREFERRED_DROP_EFFECT
 from winlauncher.ui.tasks import TaskCategory
-from winlauncher.ui.window import SHADOW_MARGIN
 from winlauncher.websites import WebsiteTarget
 
 
@@ -55,7 +55,7 @@ class WindowActionTest(LauncherTest):
     def test_windows_context_menu_opens_from_the_menu_or_with_shift(self):
         hit = self.show_file_result()
         point = self.window.results.visualItemRect(self.window.results.item(0)).center()
-        with patch.object(self.controller, "show_shell_menu") as shell_menu:
+        with patch.object(self.controller.results, "show_shell_menu") as shell_menu:
             with patch.object(
                 QApplication,
                 "keyboardModifiers",
@@ -73,7 +73,7 @@ class WindowActionTest(LauncherTest):
             patch("winlauncher.platform.shell_menu.show_shell_menu", return_value=False) as menu,
             patch.object(self.window, "isVisible", return_value=True),
         ):
-            self.controller.show_shell_menu(hit, False)
+            self.controller.results.show_shell_menu(hit, False)
             menu.assert_not_called()  # A dead server must not freeze the GUI thread.
             self.tasks.finish(TaskCategory.ACTION)
         menu.assert_called_once_with(hit.item.path, extended=False)
@@ -227,7 +227,7 @@ class WindowActionTest(LauncherTest):
         QTest.keyClick(self.window.query, Qt.Key.Key_2, ctrl | alt)
         item = self.window.results.item(1)
         point = self.window.results.visualItemRect(item).center()
-        with patch("winlauncher.ui.window.QApplication.keyboardModifiers", return_value=alt):
+        with patch("winlauncher.ui.bar_input.QApplication.keyboardModifiers", return_value=alt):
             QTest.mouseClick(self.window.results.viewport(), Qt.MouseButton.LeftButton, alt, point)
             QTest.mouseDClick(self.window.results.viewport(), Qt.MouseButton.LeftButton, alt, point)
         self.assertEqual(
@@ -239,7 +239,7 @@ class WindowActionTest(LauncherTest):
         QTest.keyClick(self.window.query, Qt.Key.Key_3, ctrl | alt)
         self.assertEqual(len(ran), 4)
         self.assertIn("No command uses Alt for notes.txt", self.window.status.text())
-        self.assertFalse(self.window.run_shortcut(self.window.selected_row(), "Shift"))
+        self.assertFalse(self.window.interaction.run_shortcut(self.window.selected_row(), "Shift"))
         self.assertEqual(self.menu_titles()["Claude"].text(), "Claude\tAlt+Enter")
 
     def test_context_actions_keep_clicked_item_during_async_refresh(self):
@@ -283,7 +283,7 @@ class WindowActionTest(LauncherTest):
             window.resize(width, window.height())
         if to is not None:
             window.move(to)
-        window._remember_placement(start)
+        window.sizing.remember_placement(start)
 
     def test_a_dragged_bar_opens_at_the_same_relative_spot_until_centered_again(self):
         c, window = self.controller, self.window
@@ -334,7 +334,7 @@ class WindowActionTest(LauncherTest):
     def test_settings_switch_and_tray_share_the_centered_state(self):
         c = self.controller
         c.edit_settings()
-        switch = c.settings_dialog.centered
+        switch = c.settings_dialog.general.centered
         self.assertTrue(switch.isChecked())
         switch.click()
         self.assertFalse(c.placement.centered)

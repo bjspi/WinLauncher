@@ -48,7 +48,7 @@ class SettingsFlowTest(LauncherTest):
         fresh = self.root.parent / "fresh"
         with (
             patch("winlauncher.ui.controller.BackgroundTasks", DeferredTasks),
-            patch.object(LauncherController, "_start_monitor"),
+            patch("winlauncher.ui.platform_events.FolderWatch.start"),
             patch("winlauncher.ui.tray.QSystemTrayIcon.isSystemTrayAvailable", return_value=False),
             patch("winlauncher.settings.default_roots", return_value=()),
         ):
@@ -72,8 +72,8 @@ class SettingsFlowTest(LauncherTest):
 
         self.window.hide()
         # Never the real Startup folder: the switch is on at first and would be applied.
-        autostart = patch.object(self.controller, "_toggle_autostart_from_tray").start()
-        patch.object(self.controller, "_sync_autostart").start()  # Not this machine's state.
+        autostart = patch.object(self.controller.autostart, "toggle").start()
+        patch.object(self.controller.autostart, "sync").start()  # Not this machine's state.
         self.controller.tray.autostart.setChecked(False)
         with answer(False), patch.object(self.controller, "edit_settings") as settings:
             self.controller.welcome()
@@ -95,7 +95,8 @@ class SettingsFlowTest(LauncherTest):
             folder_depths=(FolderDepth(projects, 3),),
         )
         dialog = self.settings_dialog(settings)
-        folders = dialog.roots
+        dialog.show_page("Search folders")
+        folders = dialog.folders.roots
         texts = [folders.list.item(row).text() for row in range(folders.list.count())]
         self.assertEqual(texts, [f"{projects}   ·   3 levels", docs])
         self.assertFalse(folders.depth.isEnabled())  # Nothing selected yet.
@@ -119,7 +120,7 @@ class SettingsFlowTest(LauncherTest):
         self.controller.edit_settings("Search folders")
         dialog = self.controller.settings_dialog
         self.addCleanup(dialog.reject)
-        folders = dialog.roots
+        folders = dialog.folders.roots
         listed = self.controller.store.count_listed(CatalogSource(self.root).id)
         self.assertIn(f"{listed:,} entries", folders.list.item(0).text())
         folders.list.setCurrentRow(0)
@@ -148,14 +149,14 @@ class SettingsFlowTest(LauncherTest):
             return frozenset(choice.key for choice in choices)
 
         with (
-            patch("winlauncher.ui.settings.analyze", return_value=suggestions),
-            patch("winlauncher.ui.settings.choose_items", tick_all),
+            patch("winlauncher.ui.folder_settings.analyze", return_value=suggestions),
+            patch("winlauncher.ui.folder_settings.choose_items", tick_all),
         ):
-            dialog.analyze_catalog()
-            self.assertFalse(dialog.analyze_button.isEnabled())  # Working on a worker.
+            dialog.folders.analyze_catalog()
+            self.assertFalse(dialog.folders.analyze_button.isEnabled())  # Working on a worker.
             self.assertEqual(shown, [])
             self.tasks.finish(TaskCategory.PREFETCH)
-        self.assertTrue(dialog.analyze_button.isEnabled())
+        self.assertTrue(dialog.folders.analyze_button.isEnabled())
         self.assertEqual([c.label for c in shown], [s.title for s in suggestions])
         read = dialog.read_settings()
         self.assertEqual(read.folder_depths, (FolderDepth(str(self.root), 3),))
@@ -167,38 +168,38 @@ class SettingsFlowTest(LauncherTest):
         exported = self.root.parent / "exported.json"
         self.controller.edit_settings()
         dialog = self.controller.settings_dialog
-        dialog.limit.setValue(17)  # Unsaved, but exported as shown.
+        dialog.general.limit.setValue(17)  # Unsaved, but exported as shown.
         with (
-            patch("winlauncher.ui.settings.pick_save_path", return_value=exported),
-            patch("winlauncher.ui.settings.message") as told,
+            patch("winlauncher.ui.settings_edits.pick_save_path", return_value=exported),
+            patch("winlauncher.ui.settings_edits.message") as told,
         ):
-            dialog.export_settings()
+            dialog.edits.export_settings()
         self.assertEqual(told.call_args.args[1], "Settings exported")
         self.assertEqual(json.loads(exported.read_text(encoding="utf-8"))["max_results"], 17)
         self.assertNotEqual(self.controller.settings.max_results, 17)
         with (
-            patch("winlauncher.ui.settings.pick_path", return_value=exported),
-            patch("winlauncher.ui.settings.ask", return_value=False),
+            patch("winlauncher.ui.settings_edits.pick_path", return_value=exported),
+            patch("winlauncher.ui.settings_edits.ask", return_value=False),
         ):
-            dialog.import_settings()
+            dialog.edits.import_settings()
         self.assertNotEqual(self.controller.settings.max_results, 17)
         with (
-            patch("winlauncher.ui.settings.pick_path", return_value=exported),
-            patch("winlauncher.ui.settings.ask", return_value=True),
+            patch("winlauncher.ui.settings_edits.pick_path", return_value=exported),
+            patch("winlauncher.ui.settings_edits.ask", return_value=True),
         ):
-            dialog.import_settings()
+            dialog.edits.import_settings()
         self.assertEqual(self.controller.settings.max_results, 17)
         self.app.processEvents()  # The old window closes, a new one shows the import.
         reopened = self.controller.settings_dialog
         self.assertIsNot(reopened, dialog)
-        self.assertEqual(reopened.limit.value(), 17)
+        self.assertEqual(reopened.general.limit.value(), 17)
         reopened.reject()
 
     def test_indexing_settings_restart_monitor_and_rescan(self):
         c = self.controller
         self.window.set_scope(self.root)
         before = self.tasks.count(TaskCategory.INDEX)
-        with patch.object(c, "_start_monitor") as monitor:
+        with patch.object(c.folders, "start") as monitor:
             c.apply_settings(replace(c.settings, excluded_patterns=("build",)))
         monitor.assert_called_once()
         self.assertEqual(self.tasks.count(TaskCategory.INDEX), before + 1)
@@ -208,7 +209,8 @@ class SettingsFlowTest(LauncherTest):
         dialog = self.settings_dialog(self.controller.settings)
         dialog.show()
         QApplication.processEvents()
-        field = dialog.content_threads
+        dialog.show_page("Search folders")
+        field = dialog.folders.content_threads
         self.assertEqual(field.text(), str(self.controller.settings.content_search_threads))
         # Qt 6.12 collapsed the text area of styled spin boxes to one pixel.
         self.assertEqual(field.width(), NUMBER_FIELD_WIDTH)
@@ -228,11 +230,12 @@ class SettingsFlowTest(LauncherTest):
         dialog = self.settings_dialog(c.settings, save=c.apply_settings)
         self.addCleanup(dialog.deleteLater)
         dialog.show()
-        dialog.content_threads.setValue(8)
-        dialog.limit.setValue(20)
+        dialog.show_page("Search folders")
+        dialog.folders.content_threads.setValue(8)
+        dialog.general.limit.setValue(20)
         c.search.run()
         previous_cancel = c.search.running
-        with patch.object(c, "_start_monitor") as monitor:
+        with patch.object(c.folders, "start") as monitor:
             dialog.save()
         self.assertEqual(c.settings_file.load().content_search_threads, 8)
         self.assertTrue(previous_cancel.is_set())
@@ -245,12 +248,12 @@ class SettingsFlowTest(LauncherTest):
         save = Mock(side_effect=OSError("Disk unavailable"))
         dialog = self.settings_dialog(self.controller.settings, save=save)
         dialog.show()
-        dialog.limit.setValue(25)
-        with patch("winlauncher.ui.settings.message") as warning:
+        dialog.general.limit.setValue(25)
+        with patch("winlauncher.ui.settings_edits.message") as warning:
             dialog.save()
         warning.assert_called_once()
         self.assertTrue(dialog.isVisible())
-        self.assertEqual(dialog.limit.value(), 25)
+        self.assertEqual(dialog.general.limit.value(), 25)
         save.side_effect = None
         dialog.save()
         self.assertTrue(dialog.isVisible())
@@ -259,9 +262,9 @@ class SettingsFlowTest(LauncherTest):
 
     def test_auto_hide_settings_are_read_from_the_dialog(self):
         dialog = self.settings_dialog(self.controller.settings)
-        self.assertEqual(dialog.auto_hide_delay.text(), "1.5")
-        dialog.auto_hide_delay.setText("2,5")  # A decimal comma counts as well.
-        dialog.auto_hide_typed_delay.setText("0")
+        self.assertEqual(dialog.general.auto_hide_delay.text(), "1.5")
+        dialog.general.auto_hide_delay.setText("2,5")  # A decimal comma counts as well.
+        dialog.general.auto_hide_typed_delay.setText("0")
         settings = dialog.read_settings()
         self.assertEqual((settings.auto_hide_seconds, settings.auto_hide_typed_seconds), (2.5, 0))
         with self.assertRaisesRegex(ValueError, "Auto-close"):
@@ -298,17 +301,17 @@ class SettingsFlowTest(LauncherTest):
         close = dialog.buttons.button(QDialogButtonBox.StandardButton.Close)
         self.assertFalse(close.isDefault() or close.autoDefault())  # Enter never closes.
         for limit in (25, 30):
-            dialog.limit.setValue(limit)
-            self.assertTrue(dialog.save_timer.isActive())  # After a pause in typing.
-            self.assertEqual(dialog.save_status.text(), "Saving…")
-            self.assertTrue(dialog.save_status.spinner.isVisible())
-            dialog.save_timer.timeout.emit()
+            dialog.general.limit.setValue(limit)
+            self.assertTrue(dialog.edits.save_timer.isActive())  # After a pause in typing.
+            self.assertEqual(dialog.edits.save_status.text(), "Saving…")
+            self.assertTrue(dialog.edits.save_status.spinner.isVisible())
+            dialog.edits.save_timer.timeout.emit()
             self.assertTrue(dialog.isVisible())
             self.assertEqual(self.controller.settings_file.load().max_results, limit)
-            self.assertEqual(dialog.save_status.text(), "Settings saved.")
-            self.assertFalse(dialog.save_status.spinner.isVisible())
-            self.assertTrue(dialog.save_status.fade_timer.isActive())  # Then it fades out.
-        dialog.limit.setValue(40)
+            self.assertEqual(dialog.edits.save_status.text(), "Settings saved.")
+            self.assertFalse(dialog.edits.save_status.spinner.isVisible())
+            self.assertTrue(dialog.edits.save_status.fade_timer.isActive())  # Then it fades out.
+        dialog.general.limit.setValue(40)
         dialog.reject()  # What still waited is saved on closing.
         self.assertFalse(dialog.isVisible())
         self.assertEqual(self.controller.settings_file.load().max_results, 40)
@@ -345,16 +348,16 @@ class SettingsFlowTest(LauncherTest):
         dialog.show_page("Advanced rules")
         dialog.show_page("Advanced rules")
         dialog.ranking.rule_json.setPlainText("{")
-        dialog.save_timer.timeout.emit()
+        dialog.edits.save_timer.timeout.emit()
         self.assertEqual(saved, [])
-        self.assertIn("not valid JSON", dialog.save_status.text())
+        self.assertIn("not valid JSON", dialog.edits.save_status.text())
         with patch("winlauncher.ui.settings.ask", return_value=False) as asked:
             dialog.reject()
         asked.assert_called_once()
         self.assertTrue(dialog.isVisible())  # Kept open to fix the rules.
         dialog.ranking.rule_json.setPlainText(format_advanced_rules(self.controller.settings))
-        dialog.save_timer.timeout.emit()
-        self.assertEqual(dialog.save_status.text(), "")  # Nothing changed, nothing saved.
+        dialog.edits.save_timer.timeout.emit()
+        self.assertEqual(dialog.edits.save_status.text(), "")  # Nothing changed, nothing saved.
         self.assertEqual(saved, [])
         dialog.reject()
         self.assertFalse(dialog.isVisible())
@@ -390,9 +393,10 @@ class SettingsFlowTest(LauncherTest):
         settings = replace(self.controller.settings, max_results=33, double_ctrl_ms=400)
         dialog = self.settings_dialog(settings)
         self.addCleanup(dialog.deleteLater)
+        self.assertFalse(hasattr(dialog, "unknown_field"))
         self.assertEqual(dialog._built, {0})  # Only General, the page shown first.
         self.assertEqual(dialog.read_settings(), settings)
-        dialog.limit.setValue(44)
+        dialog.general.limit.setValue(44)
         dialog.show_page("Ranking")
         self.assertEqual(dialog._built, {0, dialog._row("Ranking")})
         dialog.ranking.rank_projects.setChecked(not settings.rank_code_projects)
@@ -408,14 +412,14 @@ class SettingsFlowTest(LauncherTest):
         dialog.add_exclusion(pattern="*.lazy-page")
         self.assertIn("*.lazy-page", dialog.read_settings().excluded_patterns)
         dialog.show_page("Exclusions")
-        self.assertIn("*.lazy-page", dialog.patterns.toPlainText())
+        self.assertIn("*.lazy-page", dialog.exclusions.patterns.toPlainText())
         dialog.build_all_pages()
         self.assertEqual(len(dialog._built), dialog.nav.count())
 
     def test_settings_is_a_window_of_its_own_that_keeps_outside_exclusions(self):
         c = self.controller
-        c.startup = Mock()  # Never read the real Startup folder.
-        c.startup.is_enabled.return_value = False
+        c.autostart.shortcut = Mock()  # Never read the real Startup folder.
+        c.autostart.shortcut.is_enabled.return_value = False
         self.assertTrue(self.window.isVisible())
         c.edit_settings()
         self.assertFalse(self.window.isVisible())  # Settings opened last, so it is in front.
@@ -442,28 +446,28 @@ class SettingsFlowTest(LauncherTest):
 
     def test_autostart_tray_and_settings_share_state_and_restore_on_error(self):
         c = self.controller
-        startup = c.startup = Mock()
+        startup = c.autostart.shortcut = Mock()
         startup.is_enabled.return_value = False
-        c._sync_autostart()
+        c.autostart.sync()
         self.assertFalse(c.tray.autostart.isChecked())
         startup.is_enabled.return_value = True
         c.tray.autostart.trigger()
         startup.set_enabled.assert_called_once_with(True)
         self.assertTrue(c.tray.autostart.isChecked())
         dialog = self.settings_dialog(
-            c.settings, startup_enabled=True, set_startup=c._set_autostart
+            c.settings, startup_enabled=True, set_startup=c.autostart.set_enabled
         )
         startup.set_enabled.side_effect = OSError("Access denied")
-        with patch("winlauncher.ui.settings.message") as warning:
-            dialog.autostart.click()
+        with patch("winlauncher.ui.settings_pages.message") as warning:
+            dialog.general.autostart.click()
         warning.assert_called_once()
-        self.assertTrue(dialog.autostart.isChecked())
+        self.assertTrue(dialog.general.autostart.isChecked())
         self.assertTrue(c.tray.autostart.isChecked())
         dialog.deleteLater()
 
     def test_tray_failure_restores_actual_autostart_state(self):
         c = self.controller
-        startup = c.startup = Mock()
+        startup = c.autostart.shortcut = Mock()
         startup.is_enabled.return_value = False
         startup.set_enabled.side_effect = OSError("Access denied")
         with patch("winlauncher.ui.controller.messages.message") as warning:

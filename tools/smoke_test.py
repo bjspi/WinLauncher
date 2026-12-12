@@ -116,7 +116,7 @@ def check_clipboard_and_favorite(app: QApplication, controller: LauncherControll
     window = controller.window
     window.copy_target()
     assert QApplication.clipboard().text() == str(window.selected_hit().item.path)
-    controller.favorite_item(window.selected_hit())
+    controller.results.favorite_item(window.selected_hit())
     wait_until(app, lambda: window.selected_hit().item.pinned, "the favorite to appear")
 
 
@@ -142,7 +142,9 @@ def run_ui_flow(app: QApplication, screenshot: Path | None) -> int:
         controller = LauncherController(data, hooks=False)
         try:
             if os.name == "nt":
-                assert controller.monitor is not None, "Disabling hooks disabled file watching"
+                assert controller.folders.monitor is not None, (
+                    "Disabling hooks disabled file watching"
+                )
             controller.tray.hide()
             check_search_and_exclusions(app, controller)
             check_clipboard_and_favorite(app, controller)

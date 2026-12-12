@@ -298,6 +298,7 @@ class MenuCommandUiTest(unittest.TestCase):
         original = Settings(roots=(), menu_commands=(TERMINAL,))
         saved = []
         dialog = SettingsDialog(original, save=saved.append, website_icons=self.icons)
+        dialog.show_page("Context menu")
         editor = dialog.menu_commands
         self.assertEqual(editor.show_for.currentText(), "Folders")
         editor.title.setText("Windows Terminal")
@@ -314,6 +315,7 @@ class MenuCommandUiTest(unittest.TestCase):
         dialog = SettingsDialog(original, website_icons=self.icons)
         question = "winlauncher.ui.commands.ask"
         with patch(question, return_value=False) as asked:
+            dialog.show_page("Context menu")
             dialog.menu_commands.remove_selected()
         self.assertIn("Terminal", asked.call_args.args[1])
         self.assertEqual(dialog.read_settings().menu_commands, (TERMINAL,))
@@ -323,7 +325,7 @@ class MenuCommandUiTest(unittest.TestCase):
         self.assertFalse(dialog.menu_commands.remove.isEnabled())
         dialog.menu_commands.add_command()
         self.assertTrue(dialog.menu_commands.list.item(0).icon().isNull())  # Not valid yet.
-        with patch("winlauncher.ui.settings.message") as warning:
+        with patch("winlauncher.ui.settings_edits.message") as warning:
             dialog.save()
         warning.assert_called_once()
         self.assertIn("Command 1", warning.call_args.args[2])
@@ -343,6 +345,7 @@ class MenuCommandUiTest(unittest.TestCase):
         dialog = SettingsDialog(
             Settings(roots=(), menu_commands=(claude, TERMINAL)), website_icons=self.icons
         )
+        dialog.show_page("Context menu")
         editor = dialog.menu_commands
         self.assertEqual(editor.shortcut.currentData(), "Alt")
         editor.list.setCurrentRow(1)
@@ -361,6 +364,7 @@ class MenuCommandUiTest(unittest.TestCase):
         dialog = SettingsDialog(
             Settings(roots=(), menu_commands=(claude, TERMINAL)), website_icons=self.icons
         )
+        dialog.show_page("Context menu")
         editor = dialog.menu_commands
         editor.duplicate_selected()
         self.assertEqual(editor.list.currentRow(), 1)
@@ -382,6 +386,7 @@ class MenuCommandUiTest(unittest.TestCase):
         tool = replace(TERMINAL, explorer_search=True, search_keywords=("wt", "terminal"))
         dialog = SettingsDialog(Settings(roots=(), menu_commands=(tool,)), website_icons=self.icons)
         self.addCleanup(dialog.deleteLater)
+        dialog.show_page("Context menu")
         editor = dialog.menu_commands
         editor.duplicate_selected()
         editor.title.setText("Codex")
@@ -394,9 +399,10 @@ class MenuCommandUiTest(unittest.TestCase):
         self.assertFalse(editor.explorer_search.isEnabled())
         self.assertFalse(editor.search_keywords.isEnabled())
         self.assertFalse(dialog.read_settings().menu_commands[1].explorer_search)
-        dialog.explorer_tool_order.setCurrentText("Files first")
+        dialog.show_page("Explorer & dialogs")
+        dialog.explorer.explorer_tool_order.setCurrentText("Files first")
         self.assertFalse(dialog.read_settings().explorer_tools_first)
-        dialog.explorer_tools_fuzzy.setChecked(True)
+        dialog.explorer.explorer_tools_fuzzy.setChecked(True)
         self.assertTrue(dialog.read_settings().explorer_tools_fuzzy)
 
     def test_dragging_a_command_changes_the_menu_order(self):
@@ -470,7 +476,7 @@ window.set_results([CommandHit(command, folder, 0, 100)], 1)
 assert window.copy_selected()
 assert app.clipboard().text() == command.command_line(folder, folder)
 assert not app.clipboard().mimeData().hasUrls()
-window.close_focus_watch()
+window.focus_watch.close()
 icons.close()
 """
         result = subprocess.run(
@@ -489,6 +495,7 @@ icons.close()
             image.save(str(chosen))
             original = Settings(roots=(), menu_commands=(TERMINAL,))
             dialog = SettingsDialog(original, website_icons=self.icons)
+            dialog.show_page("Context menu")
             editor = dialog.menu_commands
             editor.icon.setText(str(chosen))
             self.assertFalse(editor.list.item(0).icon().isNull())

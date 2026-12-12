@@ -72,20 +72,20 @@ class DialogFlowTest(LauncherTest):
         QTest.keyClick(child, Qt.Key.Key_Escape)
         self.assertFalse(child.isVisible())
         self.assertTrue(parent.isVisible())
-        self.controller._toggle_launcher()
+        self.controller.keyboard.toggle_launcher()
         self.app.processEvents()
         self.assertFalse(self.window.isVisible())
         self.assertIs(QApplication.activeWindow(), parent)
         QTest.keyClick(parent, Qt.Key.Key_Escape)
         self.assertFalse(parent.isVisible())
-        self.controller._toggle_launcher()
+        self.controller.keyboard.toggle_launcher()
         self.app.processEvents()
         self.assertTrue(self.window.query.hasFocus())
 
     def open_settings(self) -> SettingsDialog:
         """Open the real independent Settings window without reading Windows Startup."""
-        self.controller.startup = Mock()
-        self.controller.startup.is_enabled.return_value = False
+        self.controller.autostart.shortcut = Mock()
+        self.controller.autostart.shortcut.is_enabled.return_value = False
         self.controller.edit_settings()
         settings = self.controller.settings_dialog
         self.addCleanup(settings.reject)
@@ -145,9 +145,9 @@ class DialogFlowTest(LauncherTest):
             return dialog.result()
 
         with patch.object(InfoDialog, "exec", run):
-            self.assertIsNone(ask_text(settings.limit, "Sign in", "Enter a code"))
+            self.assertIsNone(ask_text(settings.general.limit, "Sign in", "Enter a code"))
         with patch.object(QFileDialog, "exec", run):
-            self.assertIsNone(pick_path(settings.limit, "Choose a folder"))
+            self.assertIsNone(pick_path(settings.general.limit, "Choose a folder"))
 
     def test_settings_apply_warning_uses_the_active_settings_window(self):
         settings = self.open_settings()
@@ -163,7 +163,7 @@ class DialogFlowTest(LauncherTest):
             return dialog.result()
 
         with (
-            patch.object(self.controller, "_apply_changes", side_effect=OSError("watch failed")),
+            patch.object(self.controller.changes, "apply", side_effect=OSError("watch failed")),
             patch.object(MessageDialog, "exec", run),
             self.assertLogs("winlauncher.ui.controller", "ERROR"),
         ):
@@ -191,7 +191,7 @@ class DialogFlowTest(LauncherTest):
             return dialog.result()
 
         with patch.object(MessageDialog, "exec", run):
-            message(settings.limit, "Source failed", "A background settings action failed.")
+            message(settings.general.limit, "Source failed", "A background settings action failed.")
 
     def test_hidden_bar_background_failure_is_an_independent_foreground_message(self):
         self.window.hide()
@@ -203,7 +203,7 @@ class DialogFlowTest(LauncherTest):
             self.assertTrue(dialog.isVisible())
             self.assertIs(QApplication.activeWindow(), dialog)
             self.assertIs(QApplication.focusWidget().window(), dialog)
-            self.controller._toggle_launcher()
+            self.controller.keyboard.toggle_launcher()
             self.app.processEvents()
             self.assertFalse(self.window.isVisible())
             self.assertIs(QApplication.activeWindow(), dialog)
@@ -212,7 +212,7 @@ class DialogFlowTest(LauncherTest):
             return dialog.result()
 
         with patch.object(MessageDialog, "exec", run):
-            self.controller._action_failed("A background action failed.")
+            self.controller.results.action_failed("A background action failed.")
         self.assertFalse(self.window.isVisible())
         self.assertIsNone(QApplication.activeModalWidget())
 
@@ -259,7 +259,7 @@ class DialogFlowTest(LauncherTest):
             self.assertFalse(dialog.isVisible())
             return dialog.result()
 
-        for action in (self.controller.show_index_status, self.controller.show_about):
+        for action in (self.controller.index_status.show_dialog, self.controller.show_about):
             with self.subTest(action=action.__name__):
                 self.window.present()
                 with patch.object(InfoDialog, "exec", run):
@@ -381,8 +381,8 @@ class DialogFlowTest(LauncherTest):
 
         def cancel(dialog: ExcludeFolderDialog) -> int:
             self.assertFalse(self.window.isVisible())
-            self.window._focus_left()  # Losing focus to the picker must not end the search.
-            self.assertFalse(self.window.auto_hide.isActive())
+            self.window.focus_watch.focus_left()  # Losing focus to the picker must not end the search.
+            self.assertFalse(self.window.focus_watch.auto_hide.isActive())
             with patch.object(self.indexing, "request_full") as cleanup:
                 c._remove_hidden_scope()
             cleanup.assert_not_called()
@@ -404,7 +404,7 @@ class DialogFlowTest(LauncherTest):
             dialog.accept()
             return dialog.result()
 
-        with patch.object(ExcludeFolderDialog, "exec", choose), patch.object(c, "_start_monitor"):
+        with patch.object(ExcludeFolderDialog, "exec", choose), patch.object(c.folders, "start"):
             c.exclude_folder(self.root / "noise", is_folder=True)
         self.tasks.finish(TaskCategory.EXPLORER)
         self._assert_search_continues()

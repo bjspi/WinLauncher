@@ -60,7 +60,7 @@ class PluginUiTest(LauncherTest):
         row = next(row for row in rows if row.name == "Fake: Anna Schmidt")
         self.assertEqual((row.location, row.target, row.opens_in), ("", ANNA.target, "Fake"))
         self.assertFalse(self.window.delegate._icon(row.hit).isNull())
-        self.controller.open_item(row.hit, "")
+        self.controller.results.open_item(row.hit, "")
         # On a pool of its own, so a plugin that hangs here never blocks opening files.
         self.assertEqual(self.tasks.count(TaskCategory.ACTION), 0)
         self.tasks.finish(TaskCategory.PLUGIN_OPEN)
@@ -83,8 +83,8 @@ class PluginUiTest(LauncherTest):
 
         shown = []
         request = PluginPreviewRequest(PluginHit("fake", "Fake", ANNA, 1, ""), QSize(9, 9), False)
-        with patch.object(self.window, "show_preview", side_effect=shown.append):
-            self.controller.load_preview(request)
+        with patch.object(self.window.preview, "show_preview", side_effect=shown.append):
+            self.controller.results.load_preview(request)
             # A plugin waiting on the network never holds up the next file's preview.
             self.assertEqual(self.tasks.count(TaskCategory.PREVIEW), 0)
             self.tasks.finish(TaskCategory.PLUGIN_PREVIEW)
@@ -113,7 +113,7 @@ class PluginUiTest(LauncherTest):
         hit = next(row for row in self.search("anna") if row.name == "Fake: Anna Schmidt").hit
         action = PluginAction("Greet", lambda item, context: f"Hello {item.name}")
         with patch("winlauncher.ui.controller.messages.message") as shown:
-            self.controller.run_plugin_action(hit, action)
+            self.controller.results.run_plugin_action(hit, action)
             shown.assert_not_called()
             self.tasks.finish(TaskCategory.PLUGIN)
         self.assertEqual(shown.call_args.args[1:3], ("Greet", "Hello Anna Schmidt"))

@@ -12,8 +12,13 @@ controller composes the application explicitly.
 flowchart TD
     Window[LauncherWindow search bar and SettingsDialog] -->|intents| Controller[LauncherController: composition]
     Tray[TrayMenu] -->|intents| Controller
-    Keys[KeyboardListener and ExplorerTracker] -->|KeyboardIntent queue| Controller
-    Watch[DirectoryWatcher] -->|WatchEvent queue| Controller
+    Keys[KeyboardListener and ExplorerTracker] -->|KeyboardIntent queue| Input[KeyboardInput]
+    Input --> Window
+    Watch[DirectoryWatcher] -->|WatchEvent queue| Folders[FolderWatch]
+    Folders --> Scheduler
+    Scheduler --> Reports[IndexStatus]
+    Reports --> Status
+    Reports --> Session
     Controller --> Session[SearchSession: debounce, cancel, Enter]
     Controller --> Scheduler[IndexScheduler: one job at a time]
     Controller --> Status[StatusBoard: activity and problems]
@@ -25,7 +30,7 @@ flowchart TD
     Search --> Rules
     Candidates --> Store[CatalogStore: SQLite]
     Index --> Store
-    Controller --> Actions[ItemActions] --> Store
+    Window --> Results[ResultActions] --> Actions[ItemActions] --> Store
     Actions --> Shell[Windows shell]
 ```
 
@@ -61,7 +66,10 @@ flowchart TD
 | `plugins/encoding.py` | Plugin files and tool output in UTF-8 or Windows-1252, whichever they were written in |
 | `plugins/sources.py` | Plugin sources: remote clones, local folders, what they offer, install and uninstall |
 | `plugins/packages.py` | A plugin's Python packages, installed with pipx or pip into WinLauncher's environment |
-| `plugins/host.py` | Each plugin's current items, refresh, search, open and commands |
+| `plugins/host.py` | Plugin discovery results, configuration and a shared interface for the UI |
+| `plugins/listing.py` | Per-plugin state, contexts, refresh locking, validation and cache publication |
+| `plugins/queries.py` | Ordinary, keyword and live queries, search timing, tips and answers |
+| `plugins/actions.py` | Opening, previews, exclusion, context actions and settings commands |
 | `plugins/cache.py`, `atomic.py` | Versioned plugin listings and the atomic text writer also used for settings |
 | `plugins/budget.py` | Times each plugin's ranking; leaves plugins over the time limit out of ordinary searches |
 | `plugins/search.py` | Plugin keywords, which queries plugins answer, item ranking, merging with file hits |
@@ -71,8 +79,19 @@ flowchart TD
 | `platform/windows_tools.py` | Control Panel tasks, Settings app pages, consoles, system programs and virtual shell folders, named by Windows |
 | `platform/known_folders.py` | Windows known folders: registered `shell:` names, their locations and the `%NAME%` folders |
 | `platform/file_dialog.py` | Quick Switch: read an Open/Save dialog's folder and drive its file-name box |
-| `ui/window.py`, `ui/result_list.py`, `ui/result_menu.py` | Launcher input, rendering and selection, actions bound to the clicked row |
-| `ui/settings.py`, `ui/settings_widgets.py` | Lazy page construction, autosave, shared navigation and layout |
+| `ui/controller.py` | Application startup and shutdown, service wiring, settings and exclusion dialogs |
+| `ui/platform_events.py` | Keyboard and filesystem event queues, listener lifetimes and repair requests |
+| `ui/index_status.py` | Scan progress, catalog counts, index warm-up and the status dialog |
+| `ui/result_actions.py` | Result launches, Explorer selection, previews, favorites and history |
+| `ui/window.py`, `ui/bar_widgets.py` | Launcher layout, query state, kind filters and calculator row |
+| `ui/bar_input.py` | Keyboard shortcuts, clicks, folder navigation and Explorer selection signals |
+| `ui/bar_focus.py`, `ui/bar_geometry.py` | Activation, auto-hide, sizing, positioning and Explorer docking |
+| `ui/bar_preview.py` | Showing the preview pane and following the current result |
+| `ui/result_list.py`, `ui/result_menu.py` | Result rendering, selection and actions bound to the clicked row |
+| `ui/settings.py`, `ui/settings_widgets.py` | Lazy page construction, shared navigation and layout |
+| `ui/settings_pages.py`, `ui/folder_settings.py` | Page-specific controls and values, catalog analysis and suggestions |
+| `ui/settings_edits.py` | Edit timers, validation feedback, persistence, export and import |
+| `ui/settings_changes.py` | Applying saved settings to the affected services and syncing the Startup shortcut |
 | `ui/folder_list.py`, `ui/ranking_settings.py` | Folder drops and depth controls, priority rule editors and parsing |
 | `ui/updater.py`, `ui/release_updates.py` | Release checks and Git operations, tray notices and update dialogs |
 | `ui/preview.py` | Alt+P's preview: bounded loading of images, PDF pages, Markdown, code colored by Pygments, text and folders off the GUI thread, plugin items' own previews, and its pane |
@@ -108,6 +127,16 @@ separate from plugin calls, and publishes immutable observations on `PluginHost`
 `PluginContext.internet()` reads the current observation without I/O or Qt access.
 The optional offline pause guards automatic scheduling and the worker entry point;
 manual plugin actions bypass it. Connectivity recovery reschedules enabled plugins.
+
+### Settings page lifecycle
+
+`SettingsDialog` builds General at startup and builds each other page when
+selected. Searching settings explicitly builds all pages to index their labels.
+Looking up an unknown attribute has no effect on page construction.
+`read_settings()` starts with the saved settings and applies values from built
+pages only. `SettingsEdits` flushes pending edits on close and reports invalid
+fields in the footer. `SettingsChanges` compares saved values to decide which
+listeners and schedules to restart.
 
 ## Windows application host
 
@@ -245,7 +274,7 @@ Its equality ignores score so row selection survives ranking changes, while
 separate configured commands retain separate identities. Search results also
 carry the command folder: Enter and selection preservation distinguish identical
 queries with different Explorer tool contexts. Tool rows have no `file_hit`;
-selecting one cancels a queued Explorer preview. The controller dispatches them
+selecting one cancels a queued Explorer preview. `ResultActions` dispatches them
 through `ItemActions.run_folder_command`, which always passes the captured folder
 to the shell, even if it disappeared, rather than interpreting it as a file and
 using its parent. Icons reuse the context menu's cache. Copy and drag expose the
@@ -399,10 +428,10 @@ per plugin inside a keystroke; far beyond that a plugin would need its own Rust
 entry point, which is why plugin items are not in the catalog table: they have no
 path, and every refresh would invalidate the memory index.
 
-`PluginHost` keeps one immutable tuple
-of items per plugin; a refresh replaces it whole, so a search on another thread
-never sees half a refresh. A per-plugin lock lets one refresh or command run at a
-time; a refresh that finds the plugin busy is skipped. Each successful refresh is
+`PluginHost` creates one `PluginEntry` per plugin. `PluginQueries` and
+`PluginActions` share those entries. A refresh replaces the entire immutable
+tuple of items, so a concurrent search sees a complete listing. Each entry has
+a lock shared by refreshes and commands. A refresh skips a busy plugin. Each successful refresh is
 written to `<data>/plugin-data/<id>/items.json` with the plugin's version and
 read back at start; items of another version are marked `outdated`, which the
 scheduler refreshes at once. A
@@ -514,7 +543,7 @@ cancelled and acknowledged by the kernel before its buffer can be released.
 Notification batches become `FileChange` (exact metadata refresh) or
 `FolderChange` (subtree reconciliation). Overflow repairs the root. A failing watch
 reports `WatchFailed` once, retries every 30 seconds, and reports `WatchRestored`
-when it works again; the controller then repairs the whole root because changes
+when it works again; `FolderWatch` then queues a root repair because changes
 during the outage were never reported.
 
 ## Platform integration
@@ -528,9 +557,9 @@ Quick Switch treats Open and Save dialogs of other programs like Explorer tabs.
 The `ExplorerTracker` also resolves a focused dialog file list, reading the folder
 from the dialog's breadcrumb toolbar text, and remembers the most recently focused
 Explorer tab, whose folder it reads again while a dialog is in front. Both reach
-the hook as cached values. `ExplorerTyping` carries a `ViewKind`, so the controller
-opens the same compact bar and routes a chosen result to
-`ItemActions.choose_in_dialog` instead of `navigate_to`; Ctrl+G queues a
+the hook as cached values. `KeyboardInput` uses the `ViewKind` on `ExplorerTyping`
+to open the compact bar. For a file dialog, `ResultActions` sends a chosen result
+to `ItemActions.choose_in_dialog`. Ctrl+G queues a
 `FolderJumpRequested`. `platform/file_dialog.py` drives the dialog on the action
 worker with `WM_GETTEXT`, `WM_SETTEXT` and the default button's `WM_COMMAND`, all
 with timeouts, so a hung dialog cannot block WinLauncher.
@@ -592,7 +621,7 @@ shutdown. An item's own icon is read only when its drive answers and the file is
 no cloud placeholder (`storage.is_online_only`); otherwise the icon for its
 extension is used, so showing an online-only OneDrive program never downloads it.
 The file preview follows the same rules: `PreviewPane` asks for the selected item
-once the selection rests, the controller runs `load_preview` on the single
+once the selection rests, `ResultActions` runs `load_preview` on the single
 `PREVIEW` worker, and the pane drops anything that arrives for an earlier item.
 A plugin item becomes a `PluginPreviewRequest` instead: `load_plugin_preview`
 runs on the `PLUGIN_PREVIEW` pool (two workers; a live plugin's search runs

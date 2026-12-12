@@ -24,9 +24,9 @@ from winlauncher.platform.gesture import (
 from winlauncher.search.commands import CommandHit
 from winlauncher.search.query_parser import parse_query
 from winlauncher.search.ranking import SearchHit
+from winlauncher.ui.bar_geometry import EXPLORER_RIGHT_GAP, EXPLORER_WIDTH, SHADOW_MARGIN
 from winlauncher.ui.search_session import PendingAction
 from winlauncher.ui.tasks import TaskCategory
-from winlauncher.ui.window import EXPLORER_RIGHT_GAP, EXPLORER_WIDTH, SHADOW_MARGIN
 
 DIALOG = ViewKind.FILE_DIALOG
 EXPLORER_TERMINAL = MenuCommand(
@@ -143,7 +143,7 @@ class ExplorerFlowTest(LauncherTest):
         nested.mkdir(parents=True)
         (nested / "contract.pdf").touch()
         intent = ExplorerTyping("toolbox", self.root, (0, 0, 1000, 800), (11, 22))
-        self.controller._search_from_explorer(intent)
+        self.controller.keyboard.search_from_explorer(intent)
         self.controller.search.run()
         self.tasks.finish(TaskCategory.EXPLORER)
         self.assertEqual(self.window.selected_hit().item.path, nested.parent)
@@ -158,14 +158,16 @@ class ExplorerFlowTest(LauncherTest):
         self.tasks.finish(TaskCategory.EXPLORER)
         self.assertEqual(self.window.selected_hit().item.path, nested / "contract.pdf")
         # Explorer still shows its own folder: selecting and opening act on that tab.
-        self.assertEqual(self.controller._explorer_target(), ExplorerTarget(11, 22, self.root))
+        self.assertEqual(
+            self.controller.results._explorer_target(), ExplorerTarget(11, 22, self.root)
+        )
         QTest.keyClick(self.window.query, Qt.Key.Key_Tab)  # A file: the chip takes no focus.
         self.assertEqual(self.window.scope, nested)
         self.assertFalse(self.window.clear_scope.hasFocus())
         for expected in (nested.parent, self.root, self.root):  # Never above Explorer's folder.
             QTest.keyClick(self.window.query, Qt.Key.Key_Backtab, Qt.KeyboardModifier.ShiftModifier)
             self.assertEqual(self.window.scope, expected)
-        self.window._search_inside(nested)
+        self.window.interaction.search_inside(nested)
         QTest.keyClick(self.window.query, Qt.Key.Key_Backspace)
         self.assertEqual(self.window.scope, self.root)
         self.assertTrue(self.window.explorer_mode)
@@ -178,7 +180,7 @@ class ExplorerFlowTest(LauncherTest):
         folder.mkdir()
         (folder / ".nobackup").touch()
         intent = ExplorerTyping("toolbox", self.root, (0, 0, 1000, 800), (11, 22))
-        self.controller._search_from_explorer(intent)
+        self.controller.keyboard.search_from_explorer(intent)
         self.controller.search.run()
         self.tasks.finish(TaskCategory.EXPLORER)
         self.assertTrue(self.controller.search.current_query().explorer)
@@ -202,7 +204,7 @@ class ExplorerFlowTest(LauncherTest):
             (self.root / name).mkdir()
         select = patch.object(self.controller.actions, "select_in_explorer").start()
         intent = ExplorerTyping("toolbox", self.root, (0, 0, 1000, 800), (11, 22))
-        self.controller._search_from_explorer(intent)
+        self.controller.keyboard.search_from_explorer(intent)
         self.controller.search.run()
         self.tasks.finish(TaskCategory.EXPLORER)
         area = self.window.screen().availableGeometry()
@@ -211,17 +213,17 @@ class ExplorerFlowTest(LauncherTest):
         )
         explorer = ExplorerTarget(11, 22, self.root)
         # Explorer jumps to the best direct entry, replacing its own type-ahead pick.
-        self.assertTrue(self.controller.explorer_select.isActive())
-        self.controller.explorer_select.timeout.emit()
+        self.assertTrue(self.controller.results.explorer_select.isActive())
+        self.controller.results.explorer_select.timeout.emit()
         self.tasks.finish(TaskCategory.ACTION)
         select.assert_called_once_with(self.root / "toolbox-a", explorer)
         QTest.keyClick(self.window.query, Qt.Key.Key_Down)
-        self.assertTrue(self.controller.explorer_select.isActive())
-        self.controller.explorer_select.timeout.emit()
+        self.assertTrue(self.controller.results.explorer_select.isActive())
+        self.controller.results.explorer_select.timeout.emit()
         self.tasks.finish(TaskCategory.ACTION)
         select.assert_called_with(self.root / "toolbox-b", explorer)
         self.window.hide()
-        self.assertFalse(self.controller.explorer_select.isActive())
+        self.assertFalse(self.controller.results.explorer_select.isActive())
 
     def test_subfolder_matches_follow_a_separator_and_never_move_explorer_alone(self):
         self.window.hide()
@@ -234,7 +236,7 @@ class ExplorerFlowTest(LauncherTest):
         self.tasks.finish(TaskCategory.INDEX)
         select = patch.object(self.controller.actions, "select_in_explorer").start()
         intent = ExplorerTyping("toolbox", self.root, (0, 0, 1000, 800), (11, 22))
-        self.controller._search_from_explorer(intent)
+        self.controller.keyboard.search_from_explorer(intent)
         self.controller.search.run()
         self.tasks.finish(TaskCategory.EXPLORER)
         rows = [self.window.results.item(i).data(Qt.ItemDataRole.UserRole) for i in range(2)]
@@ -244,11 +246,11 @@ class ExplorerFlowTest(LauncherTest):
         self.assertTrue(rows[1].accessible_text.startswith("In subfolders: "))
         self.assertFalse(self.window.grab().isNull())  # Paints the separator.
         # Without a direct match, new results leave Explorer's selection alone.
-        self.controller.explorer_select.stop()
+        self.controller.results.explorer_select.stop()
         self.window.query.setText("toolbox-old.txt")
         self.controller.search.run()
         self.tasks.finish(TaskCategory.EXPLORER)
-        self.assertFalse(self.controller.explorer_select.isActive())
+        self.assertFalse(self.controller.results.explorer_select.isActive())
         select.assert_not_called()
 
     def test_explorer_tool_groups_order_limits_and_selection_preview(self):
@@ -268,13 +270,13 @@ class ExplorerFlowTest(LauncherTest):
             rows = [self.window.results.item(i).data(Qt.ItemDataRole.UserRole) for i in range(3)]
             self.assertEqual([row.hit for row in rows], [tool, direct, deeper])
             self.assertEqual([row.separated for row in rows], [False, True, True])
-            self.assertFalse(self.controller.explorer_select.isActive())
+            self.assertFalse(self.controller.results.explorer_select.isActive())
             # A pending file preview is cancelled as soon as a tool is selected.
             self.window.results.setCurrentRow(1)
-            self.assertTrue(self.controller.explorer_select.isActive())
+            self.assertTrue(self.controller.results.explorer_select.isActive())
             self.window.results.setCurrentRow(0)
-            self.assertFalse(self.controller.explorer_select.isActive())
-            self.assertIsNone(self.controller.explorer_hit)
+            self.assertFalse(self.controller.results.explorer_select.isActive())
+            self.assertIsNone(self.controller.results.explorer_hit)
             self.controller.settings = replace(self.controller.settings, explorer_tools_first=False)
             self.controller.search.run()
             self.tasks.finish(TaskCategory.EXPLORER)
@@ -445,7 +447,7 @@ class ExplorerFlowTest(LauncherTest):
         self.window.reveal_selected()
         self.window.favorite_selected()
         self.reveal.assert_not_called()
-        self.assertFalse(self.controller.favorite_pending)
+        self.assertFalse(self.controller.results.favorite_pending)
         self.assertEqual(set(self.menu_titles()), {"Run here", "Copy command", "Settings…"})
 
     def test_explorer_tool_identity_distinguishes_commands_with_the_same_command_line(self):
@@ -494,7 +496,7 @@ class ExplorerFlowTest(LauncherTest):
         dialog_folder = self.root / "toolbox-cli"  # The dialog's own folder is no limit.
         dialog = ExplorerTyping("toolbox", dialog_folder, (0, 0, 900, 600), (33, 44), DIALOG)
         for path in (folder, file):
-            self.controller._search_from_explorer(dialog)
+            self.controller.keyboard.search_from_explorer(dialog)
             self.controller.search.run()
             self.tasks.finish(TaskCategory.SEARCH)
             # The same compact bar as in Explorer, searching everywhere; no arrow-key follow.
@@ -508,9 +510,9 @@ class ExplorerFlowTest(LauncherTest):
                 for i in range(self.window.results.count())
             ]
             row = paths.index(path)
-            self.assertFalse(self.controller.explorer_select.isActive())
+            self.assertFalse(self.controller.results.explorer_select.isActive())
             self.window.results.setCurrentRow(row)
-            self.assertFalse(self.controller.explorer_select.isActive())
+            self.assertFalse(self.controller.results.explorer_select.isActive())
             self.window.open_row(row)
             self.assertFalse(self.window.isVisible())
             self.tasks.finish(TaskCategory.ACTION)
@@ -523,7 +525,7 @@ class ExplorerFlowTest(LauncherTest):
         self.window.hide()
         dialog = ExplorerTyping("t", None, (0, 0, 900, 600), (33, 44), DIALOG)
         with patch.object(self.indexing, "request_folder") as refresh:
-            self.controller._search_from_explorer(dialog)
+            self.controller.keyboard.search_from_explorer(dialog)
         self.assertTrue(self.window.isVisible())
         self.assertTrue(self.window.serves_file_dialog)
         self.assertIsNone(self.controller.search.current_query().scope)
@@ -538,13 +540,13 @@ class ExplorerFlowTest(LauncherTest):
         )
         self.window.hide()
         dialog = ExplorerTyping("C", self.root, (0, 0, 900, 600), (33, 44), DIALOG)
-        self.controller._search_from_explorer(dialog)
+        self.controller.keyboard.search_from_explorer(dialog)
         self.window.query.setText(r"C:\notes")
         escape.activated.emit()
         self.assertFalse(self.window.isVisible())
         self.tasks.finish(TaskCategory.ACTION)
         hand_back.assert_called_once_with(r"C:\notes", 33)
-        self.controller._search_from_explorer(
+        self.controller.keyboard.search_from_explorer(
             ExplorerTyping("x", self.root, (0, 0, 900, 600), (11, 22))
         )
         escape.activated.emit()
@@ -553,21 +555,22 @@ class ExplorerFlowTest(LauncherTest):
 
     def test_ctrl_g_jump_navigates_the_dialog_in_the_background(self):
         show = patch.object(self.controller.actions, "show_in_dialog").start()
-        self.controller.keyboard_events.put(FolderJumpRequested(33, self.root))
-        self.controller._drain_keyboard()
+        self.controller.keyboard.events.put(FolderJumpRequested(33, self.root))
+        self.controller.keyboard.drain()
         self.tasks.finish(TaskCategory.ACTION)
         show.assert_called_once_with(self.root, 33)
 
     def test_quick_switch_setting_is_shown_and_restarts_the_keyboard(self):
         dialog = self.settings_dialog(self.controller.settings)
-        self.assertTrue(dialog.quick_switch.isChecked())
-        dialog.quick_switch.setChecked(False)
+        dialog.show_page("Explorer & dialogs")
+        self.assertTrue(dialog.explorer.quick_switch.isChecked())
+        dialog.explorer.quick_switch.setChecked(False)
         settings = dialog.read_settings()
         self.assertFalse(settings.quick_switch)
         dialog.deleteLater()
         with (
-            patch.object(self.controller, "_stop_keyboard") as stop,
-            patch.object(self.controller, "_start_keyboard") as start,
+            patch.object(self.controller.keyboard, "stop") as stop,
+            patch.object(self.controller.keyboard, "start") as start,
         ):
             self.controller.apply_settings(settings)
         stop.assert_called_once()

@@ -304,16 +304,16 @@ class PreviewPaneFlowTest(unittest.TestCase):
 
     def test_the_preview_stays_closed_until_the_setting_allows_it(self) -> None:
         width = self.window.width()
-        self.window.toggle_preview()  # Alt+P
-        self.assertFalse(self.window.preview_open)
+        self.window.preview.toggle()  # Alt+P
+        self.assertFalse(self.window.preview.open)
         self.assertEqual(self.window.width(), width)
 
     def test_the_preview_follows_the_selection_and_opens_as_it_was_left(self) -> None:
-        self.window.set_preview_enabled(True)
+        self.window.preview.set_enabled(True)
         width = self.window.width()
         requests = QSignalSpy(self.window.preview_requested)
-        self.window.toggle_preview()  # Alt+P
-        self.assertTrue(self.window.preview_open)
+        self.window.preview.toggle()  # Alt+P
+        self.assertTrue(self.window.preview.open)
         screen = self.window.screen().availableGeometry().width()
         self.assertEqual(self.window.width(), min(width + PANE_WIDTH, screen))
         QTest.keyClick(self.window.query, Qt.Key.Key_Down)
@@ -322,25 +322,25 @@ class PreviewPaneFlowTest(unittest.TestCase):
         self.assertEqual(requests.at(0)[0].item, self.hits[1].item)
         self.window.hide()
         self.window.present(text="note")
-        self.assertTrue(self.window.preview_open)  # Left open, it opens again.
-        self.window.toggle_preview()
+        self.assertTrue(self.window.preview.open)  # Left open, it opens again.
+        self.window.preview.toggle()
         self.window.hide()
         self.window.present(text="note")
-        self.assertFalse(self.window.preview_open)
+        self.assertFalse(self.window.preview.open)
         self.assertEqual(self.window.width(), width)
 
     def test_a_plugin_item_is_asked_for_and_moving_on_cancels_it(self) -> None:
         anna = PluginHit("notes", "Note", PluginItem("a", "Anna"), 9, "x")
         self.window.set_results([anna, *self.hits], 3, preserve_selection=False)
-        self.window.set_preview_enabled(True)
+        self.window.preview.set_enabled(True)
         requests = QSignalSpy(self.window.preview_requested)
-        self.window.toggle_preview()  # Alt+P
+        self.window.preview.toggle()  # Alt+P
         QTest.qWait(SETTLE_MS * 3)
         self.assertEqual(requests.count(), 1)
         request = requests.at(0)[0]
         self.assertIsInstance(request, PluginPreviewRequest)
         self.assertEqual(request.hit, anna)
-        pane = self.window.preview
+        pane = self.window.preview.pane
         self.assertEqual(pane.facts.text(), "Note: Anna")
         # The same item, ranked anew as the user types, is not asked for again.
         retyped = replace(anna, score=20, reason="y")
@@ -362,10 +362,10 @@ class PreviewPaneFlowTest(unittest.TestCase):
             self.assertFalse(BarPlacement(file).preview_open)
 
     def test_the_explorer_bar_has_no_preview(self) -> None:
-        self.window.set_preview_enabled(True)
+        self.window.preview.set_enabled(True)
         self.window.present(text="note", scope=Path(r"C:\Work"), near=(0, 0, 1200, 900))
-        self.window.toggle_preview()  # Alt+P
-        self.assertFalse(self.window.preview_open)
+        self.window.preview.toggle()  # Alt+P
+        self.assertFalse(self.window.preview.open)
 
 
 if __name__ == "__main__":

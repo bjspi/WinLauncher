@@ -98,7 +98,7 @@ class LauncherTest(unittest.TestCase):
             patch(
                 "winlauncher.ui.controller.discover_plugins", return_value=Discovery(list(plugins))
             ),
-            patch.object(LauncherController, "_start_monitor"),
+            patch("winlauncher.ui.platform_events.FolderWatch.start"),
             patch("winlauncher.ui.tray.QSystemTrayIcon.isSystemTrayAvailable", return_value=False),
         ):
             self.controller = LauncherController(self.data, hooks=False)
@@ -108,8 +108,8 @@ class LauncherTest(unittest.TestCase):
         self.reveal = patch.object(self.controller.actions, "reveal").start()
         self.addCleanup(patch.stopall)
         self.app.processEvents()
-        self.controller.keyboard_timer.stop()
-        self.controller.watch_timer.stop()
+        self.controller.keyboard.timer.stop()
+        self.controller.folders.timer.stop()
         self.controller.window.show()
         self.tasks: DeferredTasks = self.controller.tasks
         self.tasks.finish(TaskCategory.INDEX)

@@ -5,29 +5,12 @@ Widgets emit intents and never access the catalog.
 
 from __future__ import annotations
 
-import logging
-import os
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import (
-    QAction,
-    QActionGroup,
-    QColor,
-    QCursor,
-    QFont,
-    QFontMetrics,
-    QGuiApplication,
-    QIcon,
-    QKeyEvent,
-    QKeySequence,
-    QPainter,
-    QScreen,
-    QShortcut,
-)
+from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -36,16 +19,13 @@ from PySide6.QtWidgets import (
     QLayout,
     QLineEdit,
     QListWidget,
-    QListWidgetItem,
     QMenu,
-    QSizePolicy,
-    QStyle,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from winlauncher.calculator import Calculation, calculate
+from winlauncher.calculator import Calculation
 from winlauncher.catalog.model import ItemKind
 from winlauncher.commands import MenuCommand
 from winlauncher.platform.gesture import ViewKind
@@ -56,44 +36,36 @@ from winlauncher.search.query import SearchQuery
 from winlauncher.search.query_parser import without_type_filter
 from winlauncher.search.ranking import SearchHit
 from winlauncher.search.syntax_help import SyntaxTip
+from winlauncher.ui.bar_focus import BarFocus
+from winlauncher.ui.bar_geometry import SHADOW_MARGIN, BarGeometry
+from winlauncher.ui.bar_input import BarInput
 from winlauncher.ui.bar_placement import MIN_WIDTH, BarPlacement
+from winlauncher.ui.bar_preview import BarPreview
+from winlauncher.ui.bar_widgets import CalculationRow, ElidedLabel, KindFilters
 from winlauncher.ui.commands import command_icon
 from winlauncher.ui.dialogs import blocking_modal, bring_to_front
 from winlauncher.ui.menus import Menu
 from winlauncher.ui.plugins import PluginIcons
-from winlauncher.ui.preview import (
-    PANE_MIN_HEIGHT,
-    PANE_WIDTH,
-    Preview,
-    PreviewPane,
-    PreviewSubject,
-)
 from winlauncher.ui.query_syntax import QuerySyntax
 from winlauncher.ui.result_list import (
     EXPLORER_ROWS,
     LAUNCHER_ROWS,
-    NUMBERED_ROWS,
     ResultDelegate,
     ResultList,
     shortcut_hint,
     transfer_data,
     with_result_separators,
 )
-from winlauncher.ui.result_menu import commands_for, show_result_menu
+from winlauncher.ui.result_menu import show_result_menu
 from winlauncher.ui.result_rows import LauncherHit, ResultRow, result_row
 from winlauncher.ui.theme import app_icon, colors, theme
 from winlauncher.ui.website_icons import WebsiteIcons
 from winlauncher.ui.widgets import line_icon
 
-EXPLORER_WIDTH = 396
 SETTINGS_ICON_SIZE = 20  # With its padding as tall as the logo button beside it.
 PIN_TOOLTIP = "Keep open after opening results (Ctrl+P)"
-EXPANDED_ROWS = 14
-SHADOW_MARGIN = 14
 SHADOW_OFFSET = 4
 SURFACE_RADIUS = 10  # Matches QFrame#surface in the theme.
-EXPLORER_BOTTOM_GAP = 56  # Keep Explorer's status bar visible below the bar.
-EXPLORER_RIGHT_GAP = 12  # With the shadow margin, keeps the scrollbar beside the bar visible.
 
 
 HINT_SPACING = 8  # Between the shortcut hint and the kind filter buttons.
@@ -101,85 +73,7 @@ HINT_SPACING = 8  # Between the shortcut hint and the kind filter buttons.
 # font for a fallback the first time one is measured, which takes 100-300 ms.
 BAR_SYMBOLS = "↵ ↑↓ ✕ ★ · … –"
 BAR_FONT_POINTS = (8, 9, 10, 11, 18)  # Status and hints, rows and the query field.
-FILTERS = (
-    ("All", None),
-    ("Apps", ItemKind.APP),
-    ("Files", ItemKind.FILE),
-    ("Folders", ItemKind.FOLDER),
-)
 NO_MATCHES = "No matches. Try a shorter name, another spelling or fewer filters."
-ACTIVATION_CHECK_MS = 100  # After opening: who has the focus now.
-TASKBAR_RECLAIMS = 2  # Times the bar takes the focus back from the taskbar.
-logger = logging.getLogger(__name__)
-
-
-class ElidedLabel(QLabel):
-    """One right-aligned line that shortens its text with … instead of widening the window.
-
-    It reports no width of its own, so it takes only the space the layout has left.
-    """
-
-    def __init__(self):
-        super().__init__()
-        self._full_text = ""
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-
-    def text(self) -> str:
-        return self._full_text
-
-    def setText(self, text: str) -> None:  # noqa: N802 - Qt override.
-        self._full_text = text
-        self.setToolTip(text)
-        self._elide()
-
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override.
-        super().resizeEvent(event)
-        self._elide()
-
-    def _elide(self) -> None:
-        metrics = self.fontMetrics()
-        super().setText(
-            metrics.elidedText(self._full_text, Qt.TextElideMode.ElideRight, self.width())
-        )
-
-
-def _preview_subject(row: ResultRow | None) -> PreviewSubject | None:
-    """What the preview pane shows for `row`: its file or folder, or its plugin item."""
-    if row is None:
-        return None
-    if isinstance(row.hit, PluginHit):
-        return row.hit
-    return row.file_hit.item if row.file_hit is not None else None
-
-
-def _shortcut_modifier(modifiers: Qt.KeyboardModifier, *, ctrl: bool = False) -> str | None:
-    """The command shortcut `modifiers` stand for, such as "Alt"; None for others.
-
-    `ctrl` says whether Ctrl must be held, as with Ctrl+Alt+1. Each bit is tested
-    on its own: in PySide6, `m & ~ControlModifier` also clears Alt.
-    """
-    keys = Qt.KeyboardModifier
-    if bool(modifiers & keys.ControlModifier) != ctrl or modifiers & keys.MetaModifier:
-        return None
-    alt, shift = bool(modifiers & keys.AltModifier), bool(modifiers & keys.ShiftModifier)
-    return {(True, False): "Alt", (False, True): "Shift", (True, True): "Alt+Shift"}.get(
-        (alt, shift)
-    )
-
-
-def _row_number(event: QKeyEvent) -> int | None:
-    """The digit 1–9 pressed, read from the virtual key where the platform gives one.
-
-    With Shift or AltGr (Ctrl+Alt) the layout turns digits into other characters,
-    such as `!` or `²`, but the virtual key stays VK_1 … VK_9.
-    """
-    virtual_key = event.nativeVirtualKey()
-    if ord("1") <= virtual_key <= ord("9"):
-        return virtual_key - ord("0")
-    if Qt.Key.Key_1.value <= event.key() <= Qt.Key.Key_9.value:
-        return event.key() - Qt.Key.Key_0.value
-    return None
 
 
 def _paint_soft_shadow(painter: QPainter, surface: QRectF) -> None:
@@ -198,73 +92,9 @@ def _paint_soft_shadow(painter: QPainter, surface: QRectF) -> None:
         painter.drawRoundedRect(shadow.adjusted(-spread, -spread, spread, spread), radius, radius)
 
 
-def _logical_rect(native: tuple[int, int, int, int]) -> QRect | None:
-    """Convert a rectangle in physical pixels to Qt's coordinates on its screen.
-
-    Qt keeps each screen's origin and scales positions within it by the
-    screen's device pixel ratio.
-    """
-    left, top, right, bottom = native
-    for screen in QGuiApplication.screens():
-        origin = screen.geometry().topLeft()
-        ratio = screen.devicePixelRatio()
-        native_size = screen.geometry().size() * ratio
-        if QRect(origin, native_size).contains(left + 1, top + 1):
-            x = origin.x() + round((left - origin.x()) / ratio)
-            y = origin.y() + round((top - origin.y()) / ratio)
-            return QRect(x, y, round((right - left) / ratio), round((bottom - top) / ratio))
-    return None
-
-
-class CalculationRow(QFrame):
-    """The calculator's result above the search results; a click copies it."""
-
-    clicked = Signal()
-
-    def __init__(self):
-        super().__init__()
-        self.setObjectName("calculation")
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        row = QHBoxLayout(self)
-        row.setContentsMargins(22, 8, 16, 8)
-        row.setSpacing(12)
-        self.result = QLabel()
-        self.result.setObjectName("calculationResult")
-        self.result.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
-        self.detail = QLabel()  # What was converted, a rate's date, a place.
-        self.detail.setObjectName("calculationHint")
-        self.hint = QLabel()
-        self.hint.setObjectName("calculationHint")
-        row.addWidget(self.result)
-        row.addWidget(self.detail, 1)
-        row.addWidget(self.hint)
-        self.setAccessibleName("Calculation result")
-        self.hide()
-
-    def show_result(self, calculation: Calculation, selected: bool) -> None:
-        metrics = self.result.fontMetrics()
-        text = f"= {calculation.result}"
-        self.result.setText(metrics.elidedText(text, Qt.TextElideMode.ElideRight, 480))
-        self.result.setToolTip(f"{calculation.expression} = {calculation.result}")
-        detail_metrics = self.detail.fontMetrics()
-        self.detail.setText(
-            detail_metrics.elidedText(calculation.detail, Qt.TextElideMode.ElideRight, 420)
-        )
-        self.detail.setToolTip(calculation.detail)
-        self.hint.setText("Enter copies" if selected else "")
-        self.setAccessibleDescription(text)
-        self.setProperty("selected", selected)
-        self.style().unpolish(self)
-        self.style().polish(self)
-        self.show()
-
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit()
-        event.accept()
-
-
 class LauncherWindow(QWidget):
+    """Present search state and emit intents for the current result or folder."""
+
     query_changed = Signal()
     open_requested = Signal(object)
     reveal_requested = Signal(object)
@@ -303,16 +133,11 @@ class LauncherWindow(QWidget):
         super().__init__(None, flags | Qt.WindowType.WindowStaysOnTopHint)
         # Width and position of the launcher bar; the Explorer bar docks to its window.
         self.placement = placement or BarPlacement(parent=self)
-        self.placement.centered_changed.connect(self._centered_changed)
-        # The geometry when the user started dragging or resizing the bar.
-        self._size_move_start: QRect | None = None
         self.scope: Path | None = None
         self.kind: ItemKind | None = None
+        self.filters = KindFilters(self)
+        self.filters.chosen.connect(self.set_kind)
         self.expanded = False
-        # Alt+P or F3 opens the preview only when the setting allows it; see `toggle_preview`.
-        self.preview_enabled = False
-        self.preview_open = False  # Shown now; `placement.preview_open` is what the user left.
-        self.preview: PreviewPane | None = None  # Created when first opened.
         self.catalog_count = 0
         self.explorer_mode = False  # Compact bar next to the Explorer window.
         self.explorer_view: tuple[int, int] | None = None
@@ -322,20 +147,6 @@ class LauncherWindow(QWidget):
         self.plugin_icons = plugin_icons or PluginIcons(parent=self)
         # Result locations are relative to this folder in an Explorer search.
         self.result_scope: Path | None = None
-        self.calculation: Calculation | None = None
-        # A plugin's answer and the text it answers; it arrives after that text.
-        self.plugin_answer: tuple[str, Calculation] | None = None
-        # The calculation, not a result, receives Enter while it is selected.
-        self.calculation_selected = False
-        self._bottom_anchor: int | None = None
-        self._resize_pending = False
-        self._refreshing_results = False
-        # Started when focus leaves the launcher; see `set_auto_hide` and `_focus_left`.
-        self.auto_hide = QTimer(self)
-        self.auto_hide.setSingleShot(True)
-        self.auto_hide.timeout.connect(self._hide_unless_in_front)
-        self.auto_hide_ms = 0  # 0 keeps the bar open.
-        self.auto_hide_typed_ms = 0
         # Pinned, results open without closing the bar; see `set_pinned`.
         self.pinned = False
         self.menu_commands: tuple[MenuCommand, ...] = ()
@@ -343,22 +154,27 @@ class LauncherWindow(QWidget):
         # controller, which knows the plugins.
         self.plugin_menu: Callable[[PluginHit], ItemMenu] = lambda _hit: ItemMenu()
         self._command_icons: dict[MenuCommand, QIcon] = {}  # Loaded when first shown.
-        self._taskbar_reclaims = 0  # Set when the bar opens; see `_check_activation`.
-        self.foreground_watcher = None
-        if self._native_focus():
-            from winlauncher.platform.windows import ForegroundWatcher
+        self.focus_watch = BarFocus(self)
+        self.sizing = BarGeometry(self)
+        self._build_frame()
+        self.preview = BarPreview(self)
+        self.interaction = BarInput(self)
+        self.show_scope(None)
+        self.setMinimumWidth(MIN_WIDTH + 2 * SHADOW_MARGIN)
+        self.resize(self.sizing.bar_width(), 0)
+        self.show_results_area(False)
 
-            self.foreground_watcher = ForegroundWatcher(self._focus_left)
+    def _build_frame(self) -> None:
         self.setObjectName("launcher")
         self.setWindowTitle("WinLauncher")
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         outer = QVBoxLayout(self)
-        # The window sizes itself to its content in `_fit_height`.
+        # The window sizes itself to its content in BarGeometry.fit_height.
         outer.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
         outer.setContentsMargins(SHADOW_MARGIN, SHADOW_MARGIN, SHADOW_MARGIN, SHADOW_MARGIN)
         surface = self.surface = QFrame()
         surface.setObjectName("surface")
-        # Only the shadow beside the surface shows the resize cursor; see `_resize_edge`.
+        # Only the shadow beside the surface shows the resize cursor.
         self.setMouseTracking(True)
         surface.setCursor(Qt.CursorShape.ArrowCursor)
         outer.addWidget(surface)
@@ -392,11 +208,6 @@ class LauncherWindow(QWidget):
         layout.addWidget(self.detail)
         layout.addWidget(self._build_footer())
         layout.addWidget(self.activity)
-        self._install_shortcuts()
-        self._show_scope(None)
-        self.setMinimumWidth(MIN_WIDTH + 2 * SHADOW_MARGIN)
-        self.resize(self._bar_width(), 0)
-        self._show_results_area(False)
 
     # Construction -------------------------------------------------------------
 
@@ -410,7 +221,6 @@ class LauncherWindow(QWidget):
         self.query.setAccessibleName("Search query")
         self.query.textChanged.connect(self.query_changed)
         self.query.textChanged.connect(self._update_calculation)
-        self.query.installEventFilter(self)
         self.query_syntax = QuerySyntax(self.query)
         row.addWidget(self.query, 1)
         self.clear_scope = QToolButton()
@@ -458,15 +268,7 @@ class LauncherWindow(QWidget):
 
     def _build_menu(self) -> QMenu:
         menu = Menu(self)
-        group = QActionGroup(self)
-        self.kind_actions: list[QAction] = []
-        for label, kind in FILTERS:
-            action = menu.addAction(label)
-            action.setCheckable(True)
-            action.setChecked(kind is None)
-            action.triggered.connect(lambda _checked=False, kind=kind: self.set_kind(kind))
-            group.addAction(action)
-            self.kind_actions.append(action)
+        self.filters.add_menu_actions(menu)
         menu.addSeparator()
         menu.addAction("Refresh catalog").triggered.connect(self.rescan_requested)
         self.expand_action = menu.addAction("Expanded view")
@@ -497,13 +299,8 @@ class LauncherWindow(QWidget):
         self.results.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self.results.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.results.customContextMenuRequested.connect(self.context_menu)
-        self.results.itemDoubleClicked.connect(self._double_clicked)
-        self.results.itemClicked.connect(self._clicked)
         self.results.currentItemChanged.connect(self.update_detail)
-        self.results.currentItemChanged.connect(self._update_hint)
-        self.results.currentItemChanged.connect(self._selection_moved)
-        self.results.currentItemChanged.connect(self._update_preview)
-        self.results.installEventFilter(self)
+        self.results.currentItemChanged.connect(self.update_hint)
         return self.results
 
     def _build_footer(self) -> QFrame:
@@ -514,28 +311,7 @@ class LauncherWindow(QWidget):
         row.addWidget(self.status)
         row.addWidget(self.hint, 1)  # Takes the space left over, right-aligned.
         row.addSpacing(HINT_SPACING)
-        self.kind_buttons: dict[ItemKind, QToolButton] = {}
-        for number, (kind, label, icon) in enumerate(
-            (
-                (ItemKind.FILE, "Files", QStyle.StandardPixmap.SP_FileIcon),
-                (ItemKind.FOLDER, "Folders", QStyle.StandardPixmap.SP_DirIcon),
-                (ItemKind.APP, "Apps", QStyle.StandardPixmap.SP_ComputerIcon),
-            ),
-            1,
-        ):
-            button = QToolButton()
-            button.setObjectName("kindFilter")
-            button.setIcon(self.style().standardIcon(icon))
-            button.setCheckable(True)
-            button.setAccessibleName(f"{label} only")
-            button.setToolTip(f"{label} only (Alt+{number}); click again for All")
-            button.clicked.connect(
-                lambda checked, kind=kind: self.set_kind(kind if checked else None)
-            )
-            row.addWidget(button)
-            self.kind_buttons[kind] = button
-            QShortcut(QKeySequence(f"Alt+{number}"), self).activated.connect(button.click)
-        QShortcut(QKeySequence("Alt+0"), self).activated.connect(lambda: self.set_kind(None))
+        self.filters.add_buttons(row, self)
         return self.footer
 
     @staticmethod
@@ -545,27 +321,6 @@ class LauncherWindow(QWidget):
         label.setWordWrap(True)
         label.hide()
         return label
-
-    def _install_shortcuts(self) -> None:
-        for sequence, action in (
-            ("Escape", self.dismiss),
-            ("Ctrl+L", self.focus_query),
-            ("Ctrl+Return", self.reveal_selected),
-            ("Ctrl+Enter", self.reveal_selected),  # Keypad Enter.
-            ("Ctrl+Shift+Return", self.run_selected_as_administrator),
-            ("Ctrl+Shift+Enter", self.run_selected_as_administrator),
-            ("Ctrl+Shift+C", self.copy_target),
-            ("Ctrl+D", self.favorite_selected),
-            ("Ctrl+P", self.pin_button.toggle),
-            ("Alt+P", self.toggle_preview),
-            ("F3", self.toggle_preview),  # Where F keys need no Fn key.
-            ("Ctrl+,", self.settings_requested),
-            ("Shift+F10", self.keyboard_context_menu),
-        ):
-            QShortcut(QKeySequence(sequence), self).activated.connect(action)
-        for row in range(NUMBERED_ROWS):
-            shortcut = QShortcut(QKeySequence(f"Ctrl+{row + 1}"), self)
-            shortcut.activated.connect(lambda row=row: self.open_row(row))
 
     def paintEvent(self, event) -> None:
         _paint_soft_shadow(QPainter(self), QRectF(self.surface.geometry()))
@@ -578,7 +333,7 @@ class LauncherWindow(QWidget):
         The launcher bar's left and right shadow resize it instead.
         """
         if event.button() == Qt.MouseButton.LeftButton and self.windowHandle():
-            edge = self._resize_edge(event.position().toPoint())
+            edge = self.sizing.resize_edge(event.position().toPoint())
             if edge is None:
                 self.windowHandle().startSystemMove()
             else:
@@ -587,286 +342,55 @@ class LauncherWindow(QWidget):
 
     def mouseMoveEvent(self, event) -> None:
         if event.buttons() == Qt.MouseButton.NoButton:
-            if self._resize_edge(event.position().toPoint()) is None:
+            if self.sizing.resize_edge(event.position().toPoint()) is None:
                 self.unsetCursor()
             else:
                 self.setCursor(Qt.CursorShape.SizeHorCursor)
         super().mouseMoveEvent(event)
 
-    def _resize_edge(self, point: QPoint) -> Qt.Edge | None:
-        """The launcher bar's edge whose shadow, beside the surface, is at `point`."""
-        surface = self.surface.geometry()
-        if self.explorer_mode or not surface.top() <= point.y() <= surface.bottom():
-            return None
-        if point.x() < surface.left():
-            return Qt.Edge.LeftEdge
-        if point.x() > surface.right():
-            return Qt.Edge.RightEdge
-        return None
-
     def nativeEvent(self, event_type, message):
-        if self._native_focus():
-            self._follow_size_move(int(message))
+        if self.focus_watch.native_focus():
+            self.sizing.follow_size_move(int(message))
         return super().nativeEvent(event_type, message)
-
-    def _follow_size_move(self, message: int) -> None:
-        """Remember where the user dragged the bar, or how wide, once they let go.
-
-        Windows runs the drag in its own loop between these two messages; a plain
-        click on the bar runs it too, so only a changed geometry counts.
-        """
-        from winlauncher.platform.windows import WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, message_id
-
-        kind = message_id(message)
-        if kind == WM_ENTERSIZEMOVE:
-            self._size_move_start = self.geometry()
-        elif kind == WM_EXITSIZEMOVE and self._size_move_start is not None:
-            self._remember_placement(self._size_move_start)
-            self._size_move_start = None
-
-    def _remember_placement(self, start: QRect) -> None:
-        """Keep the launcher bar's new width and position; a centered bar stays centered."""
-        if self.explorer_mode or self.geometry() == start:
-            return
-        resized = self.width() != start.width()
-        if resized:
-            bar = self.width() - self._preview_width() - 2 * SHADOW_MARGIN
-            self.placement.remember_width(self.expanded, bar)
-        if resized and self.placement.centered:
-            self._place_on(self.screen())
-        else:
-            self.placement.remember_position(self.geometry(), self.screen().availableGeometry())
-
-    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if event.type() == QEvent.Type.KeyPress and self._handle_key(watched, event):
-            return True
-        return super().eventFilter(watched, event)
 
     def event(self, event: QEvent) -> bool:
         handled = super().event(event)
-        if event.type() == QEvent.Type.WindowDeactivate:
-            self._focus_left()
-        elif event.type() == QEvent.Type.WindowActivate:
-            self.auto_hide.stop()
-        if (
-            event.type() in (QEvent.Type.WindowActivate, QEvent.Type.WindowDeactivate)
-            and self._native_focus()
-        ):
-            from winlauncher.platform.windows import foreground_details
-
-            logger.info("Launcher %s; foreground=%s", event.type().name, foreground_details())
+        if event.type() in (QEvent.Type.WindowActivate, QEvent.Type.WindowDeactivate):
+            self.focus_watch.activation_changed(event)
         return handled
-
-    @staticmethod
-    def _native_focus() -> bool:
-        return os.name == "nt" and QApplication.platformName() == "windows"
-
-    def _handle_key(self, watched: QObject, event: QKeyEvent) -> bool:
-        modifiers = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
-        if self._command_key(event):
-            return True
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not modifiers:
-            if self.calculation_selected:
-                self.copy_calculation()
-            elif self.content_search is not None and not self.results.count():
-                self.search_contents()
-            else:
-                self.open_selected()
-            return True
-        # Without selected query text, copying and cutting act on the selected result.
-        typed_selection = watched is self.query and self.query.hasSelectedText()
-        if not typed_selection and not self.calculation_selected:
-            if event.matches(QKeySequence.StandardKey.Copy):
-                return self.copy_selected()
-            if event.matches(QKeySequence.StandardKey.Cut):
-                return self.copy_selected(cut=True)
-        if watched is self.query and event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
-            self._move_selection(1 if event.key() == Qt.Key.Key_Down else -1)
-            return True
-        return watched is self.query and self._folder_search_key(event)
-
-    def _folder_search_key(self, event: QKeyEvent) -> bool:
-        """Tab searches inside the selected folder, Shift+Tab inside the chip's parent
-        and Backspace in the empty field everywhere again.
-
-        The Explorer bar's chip is its Explorer folder: Tab never moves the focus to
-        it, and Shift+Tab and Backspace return no further than that folder. Elsewhere,
-        without a folder to act on, the keys keep their usual meaning.
-        """
-        key = event.key()
-        modifiers = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
-        if key == Qt.Key.Key_Tab and modifiers == Qt.KeyboardModifier.NoModifier:
-            return self._search_inside(self._selected_folder()) or self.explorer_mode
-        if self.explorer_mode:
-            return self._explorer_folder_key(key)
-        if self.scope is None:
-            return False
-        if key == Qt.Key.Key_Backtab:
-            return self._search_inside(self.scope.parent)
-        if key == Qt.Key.Key_Backspace and not self.query.text():
-            self.set_scope(None)
-            return True
-        return False
-
-    def _explorer_folder_key(self, key: int) -> bool:
-        """Shift+Tab moves a Tab scope up and Backspace in the empty field ends it,
-        both stopping at the Explorer folder (none for a file dialog's bar)."""
-        home = self.result_scope
-        if key == Qt.Key.Key_Backtab:
-            if self.scope is not None and self.scope != home:
-                parent = self.scope.parent
-                inside = home is None or (parent != home and parent.is_relative_to(home))
-                self._replace_query("")
-                self._show_explorer_scope(parent if inside else home)
-            return True  # The chip of the Explorer folder takes no focus either.
-        if key == Qt.Key.Key_Backspace and not self.query.text() and self.scope != home:
-            self._show_explorer_scope(home)
-            return True
-        return False
-
-    def _show_explorer_scope(self, folder: Path | None) -> None:
-        """Search the Explorer bar in `folder` without leaving the Explorer folder's session."""
-        logger.info(
-            "Explorer bar searches inside: %s explorer_folder=%s", folder, self.result_scope
-        )
-        self._show_scope(folder)
-        self.query_changed.emit()
-        self.query.setFocus()
-
-    def _selected_folder(self) -> Path | None:
-        row = self.selected_row()
-        hit = row.file_hit if row is not None else None
-        if hit is None or row.missing or hit.item.kind != ItemKind.FOLDER:
-            return None
-        return hit.item.path
-
-    def _search_inside(self, folder: Path | None) -> bool:
-        """Make `folder` the scope chip and start over with an empty query."""
-        if folder is None:
-            return False
-        self._replace_query("")
-        self.set_scope(folder)
-        if self.explorer_mode:
-            logger.info(
-                "Explorer bar searches inside: %s explorer_folder=%s", folder, self.result_scope
-            )
-        return True
-
-    def _command_key(self, event: QKeyEvent) -> bool:
-        """Modifier+Enter or Ctrl+Modifier+1–9: run the command with that shortcut."""
-        if self.calculation_selected:
-            return False
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            modifier = _shortcut_modifier(event.modifiers())
-            return modifier is not None and self.run_shortcut(self.selected_row(), modifier)
-        number = _row_number(event)
-        modifier = _shortcut_modifier(event.modifiers(), ctrl=True)
-        if number is None or modifier is None or (item := self.results.item(number - 1)) is None:
-            return False
-        self.results.setCurrentItem(item)
-        return self.run_shortcut(item.data(Qt.ItemDataRole.UserRole), modifier)
-
-    def _clicked(self, item: QListWidgetItem) -> None:
-        """Modifier+click runs that command; the Explorer bar opens on a single click."""
-        modifier = _shortcut_modifier(QApplication.keyboardModifiers())
-        if modifier is not None and self.run_shortcut(
-            item.data(Qt.ItemDataRole.UserRole), modifier
-        ):
-            return
-        if self.explorer_mode:
-            self.open_selected()
-
-    def _double_clicked(self, _item: QListWidgetItem) -> None:
-        modifier = _shortcut_modifier(QApplication.keyboardModifiers())
-        if self.explorer_mode or (modifier is not None and self._command_uses(modifier)):
-            return  # The first click acted already.
-        self.open_selected()
-
-    def _command_uses(self, modifier: str) -> bool:
-        return any(command.shortcut == modifier for command in self.menu_commands)
-
-    def run_shortcut(self, row: ResultRow | None, modifier: str) -> bool:
-        """Run the command whose shortcut is `modifier` on `row`.
-
-        Returns False when no command uses `modifier`, so the keys act as before.
-        """
-        if not self._command_uses(modifier):
-            return False
-        hit = row.file_hit if row is not None else None
-        commands = commands_for(self.menu_commands, hit.item.kind) if hit else []
-        command = next((c for c in commands if c.shortcut == modifier), None)
-        if command is None:
-            if row is not None:
-                self._show_status(f"No command uses {modifier} for {row.name}")
-            return True
-        self.command_requested.emit(hit, command)
-        return True
-
-    def _move_selection(self, step: int) -> None:
-        """The calculation, when shown, sits above the first result."""
-        if self.calculation is not None:
-            if self.calculation_selected and step > 0 and self.results.count():
-                self._select_calculation(False)
-                self.results.setCurrentRow(0)
-                return
-            if not self.calculation_selected and step < 0 and self.results.currentRow() <= 0:
-                self._select_calculation(True)
-                return
-            if self.calculation_selected:
-                return
-        last = self.results.count() - 1
-        self.results.setCurrentRow(max(0, min(last, self.results.currentRow() + step)))
 
     # Calculator ---------------------------------------------------------------
 
     def _update_calculation(self, *_changed) -> None:
-        """Show the result of a typed calculation; the search runs regardless."""
-        previous = self.calculation
-        self.calculation = self._answer()
-        if self.calculation is None:
-            self.calculation_row.hide()
-            if self.calculation_selected:
-                self._select_calculation(False)
-                if self.results.count():
-                    self.results.setCurrentRow(0)
-        else:
-            self._select_calculation(previous is None or self.calculation_selected)
-        if not self.calculation_row.isHidden() or previous is not None:
-            self.empty.setVisible(self.empty.isVisible() and self.calculation is None)
-            self._fit_height()
+        """Move selection back to the first result when the answer disappears."""
+        row = self.calculation_row
+        previous, selected = row.calculation, row.selected
+        row.refresh(self.query.text(), self.explorer_mode)
+        if row.selected:
+            self.results.setCurrentRow(-1)
+        elif selected and self.results.count():
+            self.results.setCurrentRow(0)
+        if previous is not None or row.calculation is not None:
+            self.update_hint()
+            self.empty.setVisible(self.empty.isVisible() and row.calculation is None)
+            self.sizing.fit_height()
 
     def show_answer(self, text: str, answer: Calculation | None) -> None:
-        """A plugin answered `text`; shown while it is still the typed text."""
-        self.plugin_answer = (text, answer) if answer is not None else None
+        self.calculation_row.plugin_answer = (text, answer) if answer is not None else None
         self._update_calculation()
 
-    def _answer(self) -> Calculation | None:
-        """Arithmetic first; otherwise a plugin's answer to exactly this text."""
-        if self.explorer_mode:
-            return None
-        text = self.query.text()
-        if (calculation := calculate(text)) is not None:
-            return calculation
-        if self.plugin_answer is not None and self.plugin_answer[0] == text:
-            return self.plugin_answer[1]
-        return None
-
-    def _select_calculation(self, selected: bool) -> None:
-        self.calculation_selected = selected and self.calculation is not None
-        self._update_hint()
-        if self.calculation_selected:
+    def select_calculation(self, selected: bool) -> None:
+        self.calculation_row.select(selected)
+        self.update_hint()
+        if self.calculation_row.selected:
             self.results.setCurrentRow(-1)
-        if self.calculation is not None:
-            self.calculation_row.show_result(self.calculation, self.calculation_selected)
 
     def copy_calculation(self) -> None:
-        if self.calculation is None:
+        if self.calculation_row.calculation is None:
             return
-        QApplication.clipboard().setText(self.calculation.result)
-        self._select_calculation(True)
-        self.status.setText("Result copied to clipboard")
-        self.status.show()
-        self._fit_height()
+        QApplication.clipboard().setText(self.calculation_row.calculation.result)
+        self.select_calculation(True)
+        self.show_status("Result copied to clipboard")
 
     def focus_query(self) -> None:
         self.query.setFocus()
@@ -918,17 +442,22 @@ class LauncherWindow(QWidget):
                 for hit in hits
             ]
         )
-        with self._replacing_results():
+        with self.interaction.replacing_results():
             if not self.results.update_rows(
                 rows,
                 previous,
-                select=not self.calculation_selected,
+                select=not self.calculation_row.selected,
                 preserve_scroll=preserve_selection,
             ):
                 return
-        self._follow_in_explorer(direct_only=True)
+        self.interaction.follow_in_explorer(direct_only=True)
+        self._show_result_summary(len(hits), elapsed_ms, content_search)
+
+    def _show_result_summary(
+        self, count: int, elapsed_ms: float, content_search: str | None
+    ) -> None:
         # An empty query without history stays a bare search bar.
-        self.content_search = None if hits else content_search
+        self.content_search = None if count else content_search
         if self.content_search is None:
             self.empty.setTextFormat(Qt.TextFormat.PlainText)
             self.empty.setText(NO_MATCHES)
@@ -939,14 +468,16 @@ class LauncherWindow(QWidget):
                 f" {escape(self.content_search)}"
             )
         self.empty.setVisible(
-            not hits and bool(self.query.text().strip()) and self.calculation is None
+            not count
+            and bool(self.query.text().strip())
+            and self.calculation_row.calculation is None
         )
-        status = f"{len(hits)} results  ·  {elapsed_ms:.0f} ms"
+        status = f"{count} results  ·  {elapsed_ms:.0f} ms"
         if not self.explorer_mode:
             status += f"  ·  {self.catalog_count:,} indexed"
-        self.status.setText(status if hits else "")
-        self.status.setVisible(bool(hits))
-        self._show_results_area(bool(hits))
+        self.status.setText(status if count else "")
+        self.status.setVisible(bool(count))
+        self.show_results_area(bool(count))
 
     def show_searching(self) -> None:
         """Keep shown results until new ones replace them; clearing them per key flickers.
@@ -970,63 +501,28 @@ class LauncherWindow(QWidget):
         """Indexing activity and persistent problems, shown only while there are any."""
         self.activity.setText(text)
         self.activity.setVisible(bool(text))
-        self._fit_height()
+        self.sizing.fit_height()
 
     def _show_message(self, message: str) -> None:
-        with self._replacing_results():
+        with self.interaction.replacing_results():
             self.results.clear()
         self.content_search = None
         self.empty.setTextFormat(Qt.TextFormat.PlainText)
         self.empty.setText(message)
         self.empty.show()
         self.status.hide()
-        self._show_results_area(False)
+        self.show_results_area(False)
 
-    def _show_results_area(self, has_results: bool) -> None:
+    def show_results_area(self, has_results: bool) -> None:
         self.results.setVisible(has_results)
-        if self.preview is not None:
-            self.preview.setVisible(has_results and self.preview_open)
-        self._update_hint()  # Reads the list's visibility.
+        self.preview.show_for_results(has_results)
+        self.update_hint()  # Reads the list's visibility.
         self.detail.setVisible(has_results and self.expanded and not self.explorer_mode)
-        self._fit_height()
-
-    def _fit_height(self) -> None:
-        """Grow or shrink with the content, like a single search bar."""
-        layout = self.delegate.rows
-        limit = EXPANDED_ROWS if self.expanded and not self.explorer_mode else layout.visible_rows
-        rows = min(self.results.count(), limit)
-        content = sum(
-            self.delegate.row_height(self.results.item(index).data(Qt.ItemDataRole.UserRole))
-            for index in range(rows)
-        )
-        self.results.setFixedHeight(content + 2 * self.results.frameWidth())
-        if self.preview is not None:
-            self.preview.setFixedHeight(max(self.results.height(), PANE_MIN_HEIGHT))
-        below_bar = (
-            self.calculation_row,
-            self.empty,
-            self.results,
-            self.detail,
-            self.footer,
-            self.activity,
-        )
-        self.divider.setVisible(any(not widget.isHidden() for widget in below_bar))
-        if not self._resize_pending:
-            # Labels are measured correctly only after Qt has polished them.
-            self._resize_pending = True
-            QTimer.singleShot(0, self._resize_to_content)
-
-    def _resize_to_content(self) -> None:
-        self._resize_pending = False
-        height = self.layout().totalHeightForWidth(self.width())
-        self.resize(self.width(), height if height > 0 else self.sizeHint().height())
-        if self._bottom_anchor is not None:
-            # The Explorer bar grows upwards from its fixed bottom edge.
-            self.move(self.x(), self._bottom_anchor - self.height())
+        self.sizing.fit_height()
 
     # Filters and scope ----------------------------------------------------------
 
-    def _replace_query(self, text: str) -> None:
+    def replace_query(self, text: str) -> None:
         """Set the text without starting a search; the caller decides when to search."""
         self.query.blockSignals(True)
         self.query.setText(text)
@@ -1039,31 +535,28 @@ class LauncherWindow(QWidget):
             text = without_type_filter(self.query.text())
         except ValueError:
             text = self.query.text()  # Keep an unfinished quoted query editable.
-        self._replace_query(text)
+        self.replace_query(text)
         self.show_kind(kind)
         self.query_changed.emit()
         self.query.setFocus()
 
     def show_kind(self, kind: ItemKind | None) -> None:
         """Reflect the effective query kind without starting another search."""
-        for action, (_, action_kind) in zip(self.kind_actions, FILTERS, strict=True):
-            action.setChecked(action_kind == kind)
-        for button_kind, button in self.kind_buttons.items():
-            button.setChecked(button_kind == kind)
+        self.filters.reflect(kind)
 
     def set_scope(self, folder: Path | None) -> None:
         if folder is None and self.explorer_mode:
             self.explorer_view = None
             self.view_kind = ViewKind.EXPLORER
             self._set_explorer_mode(False, None)
-            self._place_on_cursor_screen()
-        self._show_scope(folder)
+            self.sizing.place_on_cursor_screen()
+        self.show_scope(folder)
         if not self.explorer_mode:
             self.result_scope = folder
         self.query_changed.emit()
         self.query.setFocus()
 
-    def _show_scope(self, folder: Path | None) -> None:
+    def show_scope(self, folder: Path | None) -> None:
         self.scope = folder
         if folder is None:
             self.clear_scope.hide()
@@ -1100,32 +593,20 @@ class LauncherWindow(QWidget):
             self.hide()
             bring_to_front(modal)
             return
-        self._show_scope(scope)
+        self.show_scope(scope)
         self.explorer_view = explorer_view
         self.view_kind = view_kind
         if explorer_view is not None or near is not None:
             self.kind = None  # Explorer completion always searches the whole folder.
             self.show_kind(None)
-        self._replace_query(text)
+        self.replace_query(text)
         self._set_explorer_mode(near is not None or explorer_view is not None, scope)
         self._update_calculation()
-        anchor = _logical_rect(near) if near is not None else None
-        if anchor is not None:
-            self._place_in(anchor)
-        else:
-            self._place_on_cursor_screen()
+        self.sizing.place(near)
         self.show()
         self.raise_()
         self.activateWindow()
-        if self._native_focus():
-            from winlauncher.platform.windows import activate_window
-
-            active = activate_window(int(self.winId()))
-            logger.info(
-                "Launcher presented: foreground_granted=%s scoped=%s", active, scope is not None
-            )
-            self._taskbar_reclaims = TASKBAR_RECLAIMS
-            QTimer.singleShot(ACTIVATION_CHECK_MS, self._check_activation)
+        self.focus_watch.activate(scope is not None)
         self.query.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
         self.query_changed.emit()
 
@@ -1136,17 +617,6 @@ class LauncherWindow(QWidget):
         for label in (self.hint, self.status):
             label.ensurePolished()  # Their font comes from the style sheet.
             label.fontMetrics().horizontalAdvance(BAR_SYMBOLS)
-
-    def set_auto_hide(self, seconds: float, typed_seconds: float) -> None:
-        """Hide `seconds` after focus left WinLauncher, or `typed_seconds` with a query.
-
-        A delay of 0 keeps the bar open. Independent of these delays, the Explorer
-        bar hides as soon as focus leaves WinLauncher, typed or not: it serves only
-        the search started in Explorer.
-        """
-        self.auto_hide_ms = round(seconds * 1000)
-        self.auto_hide_typed_ms = round(typed_seconds * 1000)
-        self.auto_hide.stop()
 
     def type_filter(self, text: str) -> None:
         """Replace the query with a filter from the syntax help, ready to complete."""
@@ -1164,85 +634,9 @@ class LauncherWindow(QWidget):
             icon = self._command_icons[command] = command_icon(command)
         return icon
 
-    def close_focus_watch(self) -> None:
-        if self.foreground_watcher is not None:
-            self.foreground_watcher.close()
-            self.foreground_watcher = None
-
-    def _focus_left(self) -> None:
-        """Qt or Windows reports that focus moved away; start closing as configured."""
-        if not self.isVisible():
-            return
-        if self.explorer_mode:
-            # On the next event loop pass, once the new foreground window is known.
-            self.auto_hide.start(0)
-        elif not self.pinned:
-            delay = self.auto_hide_typed_ms if self.query.text() else self.auto_hide_ms
-            if delay:
-                self.auto_hide.start(delay)
-
-    def _hide_unless_in_front(self) -> None:
-        if not self._winlauncher_in_front():
-            self.hide()
-
-    def _winlauncher_in_front(self) -> bool:
-        """Whether the launcher or one of WinLauncher's menus or dialogs is in front.
-
-        On Windows the native answer counts: Qt may miss activation changes of a
-        window that `activate_window` forced to the front.
-        """
-        if self._native_focus():
-            from winlauncher.platform.windows import foreground_is_own_process
-
-            return foreground_is_own_process()
-        return QApplication.activeWindow() is not None
-
-    def _check_activation(self) -> None:
-        """Shortly after opening: log who has the focus, and take it back from the taskbar.
-
-        Windows hands the foreground over through the window that had it. When
-        that was the taskbar, such as after Restart in the tray menu, the taskbar
-        takes it back a moment later; the bar would then get no typing and close
-        as unused. Nobody means to click the taskbar this soon, so the bar takes
-        the focus back, a few times at most. Another program in front stays.
-        """
-        if not (self.isVisible() and self._native_focus()):
-            return
-        from winlauncher.platform.windows import (
-            activate_window,
-            foreground_details,
-            taskbar_in_front,
-            user32,
-        )
-
-        active = user32.GetForegroundWindow() == int(self.winId())
-        log = logger.info if active and self.query.hasFocus() else logger.warning
-        log(
-            "Launcher focus check: foreground=%s query_focus=%s owner=%s",
-            active,
-            self.query.hasFocus(),
-            foreground_details(),
-        )
-        if active or self._taskbar_reclaims <= 0 or not taskbar_in_front():
-            return
-        self._taskbar_reclaims -= 1
-        activate_window(int(self.winId()))
-        self.query.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
-        logger.info("Launcher took the focus back from the taskbar")
-        QTimer.singleShot(ACTIVATION_CHECK_MS, self._check_activation)
-
-    def _bar_width(self) -> int:
-        if self.explorer_mode:
-            return EXPLORER_WIDTH + 2 * SHADOW_MARGIN
-        return self.placement.width(self.expanded) + self._preview_width() + 2 * SHADOW_MARGIN
-
-    def _preview_width(self) -> int:
-        """The open preview widens the bar; its remembered width stays without it."""
-        return PANE_WIDTH if self.preview_open else 0
-
     def _set_explorer_mode(self, enabled: bool, scope: Path | None) -> None:
         self.explorer_mode = enabled
-        self._apply_preview()  # The callers place the bar at its new width.
+        self.preview.apply()  # The callers place the bar at its new width.
         self.delegate.rows = EXPLORER_ROWS if enabled else LAUNCHER_ROWS
         self.result_scope = scope if enabled else None
         self.results.doItemsLayout()
@@ -1251,7 +645,7 @@ class LauncherWindow(QWidget):
             self.clear_scope,
             self.menu_button,
             self.empty,
-            *self.kind_buttons.values(),
+            *self.filters.buttons.values(),
         ):
             widget.setProperty("explorer", enabled)
             widget.style().unpolish(widget)
@@ -1262,7 +656,7 @@ class LauncherWindow(QWidget):
         else:
             self.search_bar.setContentsMargins(22, 12, 12, 10)
             self.footer.layout().setContentsMargins(22, 2, 14, 2)
-        for button in self.kind_buttons.values():
+        for button in self.filters.buttons.values():
             button.setIconSize(QSize(14, 14) if enabled else QSize(16, 16))
         self.menu_button.setIconSize(QSize(16, 16) if enabled else QSize(28, 28))
         # The Explorer bar stays narrow; its menu still offers the settings.
@@ -1270,99 +664,19 @@ class LauncherWindow(QWidget):
         self.center_action.setVisible(not enabled)
         self.settings_button.setVisible(not enabled)
         self.pin_button.setVisible(not enabled)
-        self._show_scope(scope)
-
-    def _place_on_cursor_screen(self) -> None:
-        self._place_on(QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen())
-
-    def _place_on(self, screen: QScreen) -> None:
-        """Open the launcher bar with its remembered width, centered or where it was left."""
-        self._bottom_anchor = None
-        area = screen.availableGeometry()
-        self.resize(min(self._bar_width(), area.width()), self.height())
-        self.move(self.placement.top_left(self.size(), area))
-
-    def _centered_changed(self, centered: bool) -> None:
-        self.center_action.setChecked(centered)
-        if centered and self.isVisible() and not self.explorer_mode:
-            self._place_on(self.screen())
-
-    def _place_in(self, explorer: QRect) -> None:
-        """Docked to the bottom right of the Explorer window, inside its screen.
-
-        There it covers the date and type columns rather than the names.
-        """
-        screen = QApplication.screenAt(explorer.center()) or QApplication.primaryScreen()
-        area = screen.availableGeometry()
-        self.resize(min(self._bar_width(), area.width()), self.height())
-        right = min(explorer.right() - EXPLORER_RIGHT_GAP, area.right())
-        self.move(max(area.left(), right - self.width() + 1), self.y())  # right() is inclusive.
-        bottom = min(explorer.bottom() - EXPLORER_BOTTOM_GAP, area.bottom())
-        self._bottom_anchor = max(area.top() + self.height(), bottom)
-        self.move(self.x(), self._bottom_anchor - self.height())
+        self.show_scope(scope)
 
     def toggle_expanded(self, *_checked) -> None:
         self.expanded = not self.expanded
         self.expand_action.setChecked(self.expanded)
-        self._resize_around_center()
+        self.sizing.resize_around_center()
         self.update_detail()
-        self._show_results_area(self.results.count() > 0)
-
-    def _resize_around_center(self) -> None:
-        """Take the bar's width for the current view, keeping its horizontal center."""
-        area = self.screen().availableGeometry()
-        center = self.geometry().center().x()
-        self.resize(min(self._bar_width(), area.width()), self.height())
-        self.move(max(area.left(), center - self.width() // 2), self.y())
-
-    # Preview --------------------------------------------------------------------
-
-    def set_preview_enabled(self, enabled: bool) -> None:
-        self.preview_enabled = enabled
-        if self._apply_preview() and self.isVisible():
-            self._resize_around_center()
-
-    def toggle_preview(self) -> None:
-        """Alt+P or F3: show the selected result beside the results, or close the preview.
-
-        The bar remembers it, also across starts, and opens the same way next time.
-        The launcher bar only; the Explorer bar stays a narrow strip.
-        """
-        if not self.preview_enabled or self.explorer_mode:
-            return
-        self.placement.remember_preview(not self.preview_open)
-        self._apply_preview()
-        self._resize_around_center()
-
-    def _apply_preview(self) -> bool:
-        """Show the preview as the user left it, where it is allowed; True if that changed."""
-        shown = self.preview_enabled and self.placement.preview_open and not self.explorer_mode
-        if shown == self.preview_open:
-            return False
-        self.preview_open = shown
-        if self.preview is None:
-            self.preview = PreviewPane()
-            self.preview.requested.connect(self.preview_requested)
-            self.results_row.addWidget(self.preview, 0, Qt.AlignmentFlag.AlignTop)
-        self._update_preview()
-        self._show_results_area(self.results.count() > 0)
-        return True
+        self.show_results_area(self.results.count() > 0)
 
     def close_icons(self) -> None:
         """At shutdown: icons still on their way are dropped, for results and preview."""
         self.delegate.icons.close()
-        if self.preview is not None:
-            self.preview.icons.close()
-
-    def show_preview(self, preview: Preview) -> None:
-        if self.preview is not None:
-            self.preview.show_preview(preview)
-
-    def _update_preview(self, *_items) -> None:
-        if self.preview is None:
-            return
-        row = self.selected_row() if self.preview_open else None
-        self.preview.show_item(_preview_subject(row))
+        self.preview.close_icons()
 
     def update_detail(self, *_changed) -> None:
         row = self.selected_row()
@@ -1384,7 +698,7 @@ class LauncherWindow(QWidget):
         return any(row.missing and row.hit == hit for row in rows)
 
     def report_missing(self, name: str) -> None:
-        self._show_status(f"{name} no longer exists; WinLauncher refreshes its folder.")
+        self.show_status(f"{name} no longer exists; WinLauncher refreshes its folder.")
 
     def open_selected(self, *_clicked) -> None:
         self.open_requested.emit(self.selected_hit())
@@ -1396,49 +710,15 @@ class LauncherWindow(QWidget):
         self.results.setCurrentRow(row)
         self.open_requested.emit(item.data(Qt.ItemDataRole.UserRole).hit)
 
-    def _update_hint(self, *_items) -> None:
+    def update_hint(self, *_items) -> None:
         hint = shortcut_hint(
             None if self.results.isHidden() else self.selected_row(),
             explorer=self.explorer_mode,
-            calculation=self.calculation_selected,
+            calculation=self.calculation_row.selected,
             dialog=self.serves_file_dialog,
         )
         self.hint.setText(hint)
         self.hint.setVisible(bool(hint))
-
-    @contextmanager
-    def _replacing_results(self) -> Iterator[None]:
-        """While WinLauncher itself fills or clears the list, Explorer does not follow.
-
-        Clearing moves the current row through the remaining rows first.
-        """
-        self._refreshing_results = True
-        try:
-            yield
-        finally:
-            self._refreshing_results = False
-
-    def _selection_moved(self, *_items) -> None:
-        if not self._refreshing_results:
-            self._follow_in_explorer(direct_only=False)
-
-    def _follow_in_explorer(self, *, direct_only: bool) -> None:
-        """In the Explorer bar, Explorer selects the selected result.
-
-        New results move Explorer only to a direct entry of the folder, replacing
-        whatever Explorer's own type-ahead picked; arrow keys move it to any result.
-        A file dialog does not follow.
-        """
-        row = self.selected_row()
-        if not self.explorer_mode or self.serves_file_dialog:
-            return
-        if row is not None and isinstance(row.hit, CommandHit):
-            self.explorer_selection.emit(None)
-            return
-        if row is None or (direct_only and not row.direct):
-            return
-        if (hit := row.file_hit) is not None:
-            self.explorer_selection.emit(hit)
 
     def set_pinned(self, pinned: bool) -> None:
         """Pinned, the launcher bar stays open after opening results and when focus
@@ -1451,7 +731,7 @@ class LauncherWindow(QWidget):
         self.pin_button.setChecked(pinned)
         self._use_theme_icons()
         if pinned:
-            self.auto_hide.stop()
+            self.focus_watch.auto_hide.stop()
 
     def close_after_action(self) -> None:
         """A result was opened or acted on: hide, unless the launcher bar is pinned."""
@@ -1493,7 +773,7 @@ class LauncherWindow(QWidget):
         if row is None:
             return
         QApplication.clipboard().setText(row.target)
-        self._show_status(f"{row.target_noun} copied to clipboard")
+        self.show_status(f"{row.target_noun} copied to clipboard")
 
     def copy_selected(self, row: ResultRow | None = None, *, cut: bool = False) -> bool:
         """Copy a file, website URL or tool command; only files can be cut.
@@ -1509,16 +789,16 @@ class LauncherWindow(QWidget):
             return True
         QApplication.clipboard().setMimeData(transfer_data(row, cut=cut))
         if row.file_hit is None:
-            self._show_status(f"{row.target_noun} copied to clipboard")
+            self.show_status(f"{row.target_noun} copied to clipboard")
         else:
             action = "Cut" if cut else "Copied"
-            self._show_status(f"{action} {row.name}; paste it in Explorer")
+            self.show_status(f"{action} {row.name}; paste it in Explorer")
         return True
 
-    def _show_status(self, text: str) -> None:
+    def show_status(self, text: str) -> None:
         self.status.setText(text)
         self.status.show()
-        self._fit_height()
+        self.sizing.fit_height()
 
     def keyboard_context_menu(self) -> None:
         if item := self.results.currentItem():
@@ -1533,7 +813,7 @@ class LauncherWindow(QWidget):
 
     def hideEvent(self, event) -> None:
         super().hideEvent(event)
-        self.auto_hide.stop()
+        self.focus_watch.auto_hide.stop()
         self.hidden.emit()
 
     def closeEvent(self, event) -> None:

@@ -67,8 +67,8 @@ class ThemeTest(unittest.TestCase):
             website_icons=WebsiteIcons(),
         )
         self.addCleanup(dialog.deleteLater)
-        self.assertEqual(dialog.appearance.currentData(), "light")
-        dialog.appearance.setCurrentIndex(dialog.appearance.findData("dark"))
+        self.assertEqual(dialog.general.appearance.currentData(), "light")
+        dialog.general.appearance.setCurrentIndex(dialog.general.appearance.findData("dark"))
         self.assertEqual(dialog.read_settings().appearance, "dark")
 
     def test_tray_entries_name_and_answer_their_letter(self):

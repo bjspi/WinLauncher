@@ -93,6 +93,7 @@ class WebsiteUiTest(unittest.TestCase):
         original = Settings(roots=(), websites=(AMAZON,))
         saved = []
         dialog = SettingsDialog(original, save=saved.append, website_icons=self.icons)
+        dialog.show_page("Websites")
         editor = dialog.websites
         editor.title.setText("Amazon DE")
         editor.add_website()
@@ -107,16 +108,18 @@ class WebsiteUiTest(unittest.TestCase):
         saved.clear()
         dialog.deleteLater()
         dialog = SettingsDialog(original, save=saved.append, website_icons=self.icons)
+        dialog.show_page("Websites")
         dialog.websites.title.setText("Amazon DE")
         dialog.save()
         self.assertEqual(saved[0].websites[0].title, "Amazon DE")
         dialog.deleteLater()
         dialog = SettingsDialog(original, website_icons=self.icons)
+        dialog.show_page("Websites")
         dialog.websites.remove_selected()
         self.assertEqual(dialog.read_settings().websites, ())
         self.assertFalse(dialog.websites.remove.isEnabled())
         dialog.websites.add_website()
-        with patch("winlauncher.ui.settings.message") as warning:
+        with patch("winlauncher.ui.settings_edits.message") as warning:
             dialog.save()
         warning.assert_called_once()
         self.assertEqual(dialog.result_settings, original)

@@ -142,7 +142,7 @@ class SearchFlowTest(LauncherTest):
         # The old results stay visible while the new search runs; nothing flickers.
         self.assertEqual(self.window.selected_hit(), stale)
         with patch(
-            "winlauncher.ui.controller.QDesktopServices.openUrl", return_value=True
+            "winlauncher.ui.result_actions.QDesktopServices.openUrl", return_value=True
         ) as browser:
             self.controller.search.request_open(stale)
             browser.assert_not_called()
@@ -175,7 +175,7 @@ class SearchFlowTest(LauncherTest):
         self.window.reveal_selected()
         self.window.favorite_selected()
         self.reveal.assert_not_called()
-        self.assertFalse(self.controller.favorite_pending)
+        self.assertFalse(self.controller.results.favorite_pending)
 
     def test_website_keywords_respect_scope_filters_and_literal_search_text(self):
         site = WebsiteShortcut("yt", "YouTube", "https://www.youtube.com/results?search_query=%s")
@@ -196,10 +196,10 @@ class SearchFlowTest(LauncherTest):
     def test_website_browser_failure_is_reported(self):
         hit = WebsiteTarget("Example", "ex", "https://example.org/")
         with (
-            patch("winlauncher.ui.controller.QDesktopServices.openUrl", return_value=False),
+            patch("winlauncher.ui.result_actions.QDesktopServices.openUrl", return_value=False),
             patch("winlauncher.ui.controller.messages.message") as warning,
         ):
-            self.controller.open_item(hit, "")
+            self.controller.results.open_item(hit, "")
         warning.assert_called_once()
         self.launch.assert_not_called()
 
@@ -236,7 +236,7 @@ class SearchFlowTest(LauncherTest):
         self.assertEqual([row.missing for row in rows], [True, False])
         self.assertTrue(rows[0].location.startswith("Deleted"))
         with patch.object(self.indexing, "request_folder") as refresh:
-            self.controller.open_item(gone, "x")
+            self.controller.results.open_item(gone, "x")
         refresh.assert_called_once_with(self.root)
         self.launch.assert_not_called()
         self.assertIn("no longer exists", self.window.status.text())
@@ -309,8 +309,8 @@ class SearchFlowTest(LauncherTest):
 
     def test_watcher_errors_do_not_schedule_scans_and_file_events_do_not_recurse(self):
         c = self.controller
-        c.watch_events.put(WatchFailed(self.root, "fixture"))
-        c._drain_watch_events()
+        c.folders.events.put(WatchFailed(self.root, "fixture"))
+        c.folders.drain()
         self.assertIsNone(self.indexing.running)
         path = self.root / "report.txt"
         path.write_text("fixture")
@@ -319,8 +319,8 @@ class SearchFlowTest(LauncherTest):
             patch.object(indexer, "refresh_files", wraps=indexer.refresh_files) as refresh,
             patch.object(indexer, "scan", side_effect=AssertionError("Recursive repair")),
         ):
-            c.watch_events.put(FileChange(path))
-            c._drain_watch_events()
+            c.folders.events.put(FileChange(path))
+            c.folders.drain()
             self.tasks.finish(TaskCategory.INDEX)
         refresh.assert_called_once()
         self.assertEqual(c.store.count(), 2)  # The configured folder and the report.
@@ -328,11 +328,11 @@ class SearchFlowTest(LauncherTest):
     def test_restored_watch_repairs_its_root_and_clears_only_its_problem(self):
         c = self.controller
         other = self.root.parent / "other"
-        c.watch_events.put(WatchFailed(self.root, "fixture"))
-        c.watch_events.put(WatchFailed(other, "fixture"))
-        c._drain_watch_events()
-        c.watch_events.put(WatchRestored(self.root))
-        c._drain_watch_events()
+        c.folders.events.put(WatchFailed(self.root, "fixture"))
+        c.folders.events.put(WatchFailed(other, "fixture"))
+        c.folders.drain()
+        c.folders.events.put(WatchRestored(self.root))
+        c.folders.drain()
         self.assertEqual(self.indexing.running.folder, self.root)
         problems = c.status.problem_text()
         self.assertNotIn(str(self.root) + ";", problems)
@@ -340,9 +340,9 @@ class SearchFlowTest(LauncherTest):
 
     def test_own_data_directory_changes_are_ignored(self):
         c = self.controller
-        c.watch_events.put(FolderChange(self.data))
-        c.watch_events.put(FileChange(self.data / "catalog.sqlite3"))
-        c._drain_watch_events()
+        c.folders.events.put(FolderChange(self.data))
+        c.folders.events.put(FileChange(self.data / "catalog.sqlite3"))
+        c.folders.drain()
         self.assertIsNone(self.indexing.running)
         self.assertFalse(self.indexing.dirty_files)
 
@@ -395,14 +395,14 @@ class SearchFlowTest(LauncherTest):
         event = QKeyEvent(
             QKeyEvent.Type.KeyPress, Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier
         )
-        self.assertTrue(self.window.eventFilter(self.window.query, event))
+        self.assertTrue(QApplication.sendEvent(self.window.query, event))
         self.assertEqual(selected, [None])
         self.window.show()
-        self.window.kind_actions[2].trigger()
+        self.window.filters.actions[ItemKind.FILE].trigger()
         self.app.processEvents()
         self.assertIs(self.window.focusWidget(), self.window.query)
         self.assertEqual(self.controller.search.current_query().kind, ItemKind.FILE)
-        self.assertTrue(self.window.kind_actions[2].isChecked())
+        self.assertTrue(self.window.filters.actions[ItemKind.FILE].isChecked())
         self.window.set_scope(Path(self.root.anchor))
         self.assertIn(self.root.anchor, self.window.clear_scope.text())
         self.window.clear_scope.click()
@@ -412,15 +412,15 @@ class SearchFlowTest(LauncherTest):
         window, search = self.window, self.controller.search
         window.query.setText('report type:app contains:"API key"')
         self.assertEqual(search.current_query().kind, ItemKind.APP)
-        self.assertTrue(window.kind_buttons[ItemKind.APP].isChecked())
-        window.kind_buttons[ItemKind.FILE].click()
+        self.assertTrue(window.filters.buttons[ItemKind.APP].isChecked())
+        window.filters.buttons[ItemKind.FILE].click()
         query = search.current_query()
         self.assertEqual(query.kind, ItemKind.FILE)
         self.assertEqual(query.content_text, "API key")
         self.assertEqual(query.terms, ("report",))
         self.assertNotIn("type:", window.query.text())
         self.assertIs(window.focusWidget(), window.query)
-        window.kind_buttons[ItemKind.FILE].click()
+        window.filters.buttons[ItemKind.FILE].click()
         self.assertIsNone(search.current_query().kind)
         window.activateWindow()
         QTest.qWait(20)
@@ -433,12 +433,13 @@ class SearchFlowTest(LauncherTest):
             QTest.keyClick(window.query, key, Qt.KeyboardModifier.AltModifier)
             self.assertEqual(search.current_query().kind, expected)
             self.assertEqual(
-                sum(b.isChecked() for b in window.kind_buttons.values()), int(expected is not None)
+                sum(b.isChecked() for b in window.filters.buttons.values()),
+                int(expected is not None),
             )
         for text in ("report type:folder", "report type:dir", "report t:dir"):
             window.query.setText(text)
             self.assertEqual(search.current_query().kind, ItemKind.FOLDER)
-            self.assertTrue(window.kind_buttons[ItemKind.FOLDER].isChecked())
+            self.assertTrue(window.filters.buttons[ItemKind.FOLDER].isChecked())
             window.set_kind(None)
             self.assertIsNone(search.current_query().kind)
         self.assertFalse(window.footer.isHidden())
@@ -474,22 +475,22 @@ class SearchFlowTest(LauncherTest):
 
         user32 = Mock(GetForegroundWindow=lambda: foreground["hwnd"])
         with (
-            patch.object(type(self.window), "_native_focus", return_value=True),
+            patch.object(type(self.window.focus_watch), "native_focus", return_value=True),
             patch.object(windows, "user32", user32),
             patch.object(windows, "foreground_details", return_value="taskbar"),
             patch.object(windows, "activate_window", activate),
             patch.object(windows, "taskbar_in_front", return_value=True),
-            patch("winlauncher.ui.window.QTimer.singleShot"),
+            patch("winlauncher.ui.bar_focus.QTimer.singleShot"),
         ):
-            self.window._taskbar_reclaims = 2
+            self.window.focus_watch._taskbar_reclaims = 2
             for _check in range(3):
-                self.window._check_activation()
+                self.window.focus_watch.check_activation()
             self.assertEqual(reclaimed, [bar, bar])
-            self.window._taskbar_reclaims = 2
+            self.window.focus_watch._taskbar_reclaims = 2
             with patch.object(windows, "taskbar_in_front", return_value=False):
-                self.window._check_activation()  # Another program in front: left alone.
+                self.window.focus_watch.check_activation()  # Another program in front: left alone.
             foreground["hwnd"] = bar
-            self.window._check_activation()  # The bar has it: nothing to do.
+            self.window.focus_watch.check_activation()  # The bar has it: nothing to do.
         self.assertEqual(reclaimed, [bar, bar])
 
     def test_hiding_configured_explorer_scope_does_not_request_full_scan(self):
@@ -606,10 +607,10 @@ class SearchFlowTest(LauncherTest):
 
     def test_input_and_watch_diagnostics_survive_index_updates(self):
         c = self.controller
-        c.keyboard_events.put(InputUnavailable("Keyboard unavailable"))
-        c._drain_keyboard()
-        c.watch_events.put(WatchFailed(self.root, "Watch failed"))
-        c._drain_watch_events()
+        c.keyboard.events.put(InputUnavailable("Keyboard unavailable"))
+        c.keyboard.drain()
+        c.folders.events.put(WatchFailed(self.root, "Watch failed"))
+        c.folders.drain()
         self.indexing.request_full()
         self.indexing.progress.emit(500)
         self.tasks.finish(TaskCategory.INDEX)
@@ -630,7 +631,7 @@ class SearchFlowTest(LauncherTest):
         self.assertTrue(window.calculation_row.isHidden())
         window.query.setText("200 + 10%")
         self.assertFalse(window.calculation_row.isHidden())
-        self.assertTrue(window.calculation_selected)
+        self.assertTrue(window.calculation_row.selected)
         self.assertIn("= 220", window.calculation_row.result.text())
         QTest.keyClick(window.query, Qt.Key.Key_Return)
         self.assertEqual(QApplication.clipboard().text(), "220")
@@ -642,16 +643,16 @@ class SearchFlowTest(LauncherTest):
         self.assertEqual(
             window.results.item(0).data(Qt.ItemDataRole.UserRole).hit.item.path, sum_file
         )
-        self.assertTrue(window.calculation_selected)
+        self.assertTrue(window.calculation_row.selected)
         self.assertIsNone(window.selected_hit())
         QTest.keyClick(window.query, Qt.Key.Key_Down)
-        self.assertFalse(window.calculation_selected)
+        self.assertFalse(window.calculation_row.selected)
         self.assertEqual(window.selected_hit().item.path, sum_file)
         QTest.keyClick(window.query, Qt.Key.Key_Up)
-        self.assertTrue(window.calculation_selected)
+        self.assertTrue(window.calculation_row.selected)
         window.query.setText("1+1 report")
         self.assertTrue(window.calculation_row.isHidden())
-        self.assertFalse(window.calculation_selected)
+        self.assertFalse(window.calculation_row.selected)
 
     def test_hiding_cancels_running_and_debounced_searches(self):
         self.controller.search.run()
@@ -678,9 +679,9 @@ class SearchFlowTest(LauncherTest):
         self.reveal.assert_called_once_with(hit.item.path)
         self.assertTrue(self.window.isVisible())
         # Focus moving to the opened program does not start the auto-hide timer either.
-        self.window.set_auto_hide(1, 1)
-        self.window._focus_left()
-        self.assertFalse(self.window.auto_hide.isActive())
+        self.window.focus_watch.set_auto_hide(1, 1)
+        self.window.focus_watch.focus_left()
+        self.assertFalse(self.window.focus_watch.auto_hide.isActive())
         self.window.dismiss()  # Escape still closes.
         self.assertFalse(self.window.isVisible())
         self.window.show()
@@ -705,45 +706,45 @@ class SearchFlowTest(LauncherTest):
 
         with patch.object(QApplication, "activeWindow", return_value=None):
             lose_focus()
-            self.assertTrue(self.window.auto_hide.isActive())
-            self.assertEqual(self.window.auto_hide.interval(), 1500)
+            self.assertTrue(self.window.focus_watch.auto_hide.isActive())
+            self.assertEqual(self.window.focus_watch.auto_hide.interval(), 1500)
             QApplication.sendEvent(self.window, QEvent(QEvent.Type.WindowActivate))
-            self.assertFalse(self.window.auto_hide.isActive())
+            self.assertFalse(self.window.focus_watch.auto_hide.isActive())
             self.window.query.setText("report")
             lose_focus()  # A typed query waits longer, then closes too.
-            self.assertEqual(self.window.auto_hide.interval(), 30000)
-            self.window.auto_hide.timeout.emit()
+            self.assertEqual(self.window.focus_watch.auto_hide.interval(), 30000)
+            self.window.focus_watch.auto_hide.timeout.emit()
             self.assertFalse(self.window.isVisible())
             self.window.show()
             self.window.query.clear()
             lose_focus()
-            self.assertEqual(self.window.auto_hide.interval(), 1500)
-            self.window.auto_hide.timeout.emit()
+            self.assertEqual(self.window.focus_watch.auto_hide.interval(), 1500)
+            self.window.focus_watch.auto_hide.timeout.emit()
             self.assertFalse(self.window.isVisible())
         self.window.show()
         with patch.object(QApplication, "activeWindow", return_value=self.window):
             lose_focus()
-            self.window.auto_hide.timeout.emit()
+            self.window.focus_watch.auto_hide.timeout.emit()
             self.assertTrue(self.window.isVisible())
         settings = self.controller.settings
         self.controller.apply_settings(replace(settings, auto_hide_seconds=2.5))
-        self.assertEqual(self.window.auto_hide_ms, 2500)
+        self.assertEqual(self.window.focus_watch.auto_hide_ms, 2500)
         # A delay of 0 keeps the bar open, empty or with a query.
         self.controller.apply_settings(
             replace(settings, auto_hide_seconds=0.0, auto_hide_typed_seconds=0.0)
         )
         lose_focus()
-        self.assertFalse(self.window.auto_hide.isActive())
+        self.assertFalse(self.window.focus_watch.auto_hide.isActive())
         self.window.query.setText("report")
         lose_focus()
-        self.assertFalse(self.window.auto_hide.isActive())
+        self.assertFalse(self.window.focus_watch.auto_hide.isActive())
         # The Explorer bar closes right away, even with the option off and text typed.
         self.window.present(text="report", scope=self.root, near=(0, 0, 800, 600))
         self.assertTrue(self.window.explorer_mode)
         with patch.object(QApplication, "activeWindow", return_value=None):
             lose_focus()
-            self.assertTrue(self.window.auto_hide.isActive())
-            self.assertEqual(self.window.auto_hide.interval(), 0)
+            self.assertTrue(self.window.focus_watch.auto_hide.isActive())
+            self.assertEqual(self.window.focus_watch.auto_hide.interval(), 0)
             self.app.processEvents()
         self.assertFalse(self.window.isVisible())
 
@@ -753,7 +754,7 @@ class SearchFlowTest(LauncherTest):
         before = self.tasks.count(TaskCategory.SEARCH)
         self.tasks.finish(TaskCategory.INDEX)
         with patch("winlauncher.ui.controller.messages.ask", return_value=True):
-            self.controller.clear_history()
+            self.controller.results.clear_history()
         self.tasks.finish(TaskCategory.ACTION)
         self.assertEqual(self.tasks.count(TaskCategory.SEARCH), before)
         self.assertIsNone(self.controller.search.displayed_query)
@@ -761,11 +762,11 @@ class SearchFlowTest(LauncherTest):
     def test_clearing_history_asks_first(self):
         before = self.tasks.count(TaskCategory.ACTION)
         with patch("winlauncher.ui.controller.messages.ask", return_value=False) as asked:
-            self.controller.clear_history()
+            self.controller.results.clear_history()
         asked.assert_called_once()
         self.assertEqual(self.tasks.count(TaskCategory.ACTION), before)
         with patch("winlauncher.ui.controller.messages.ask", return_value=True):
-            self.controller.clear_history()
+            self.controller.results.clear_history()
         self.assertEqual(self.tasks.count(TaskCategory.ACTION), before + 1)
         self.tasks.finish(TaskCategory.ACTION)
 
@@ -773,11 +774,11 @@ class SearchFlowTest(LauncherTest):
         c = self.controller
         hit = SearchHit(CatalogItem(self.root / "favorite.txt", ItemKind.FILE), 1, "Fixture")
         before = self.tasks.count(TaskCategory.ACTION)
-        c.favorite_item(hit)
-        c.favorite_item(hit)
+        c.results.favorite_item(hit)
+        c.results.favorite_item(hit)
         self.assertEqual(self.tasks.count(TaskCategory.ACTION), before + 1)
         self.tasks.finish(TaskCategory.ACTION)
-        self.assertFalse(c.favorite_pending)
+        self.assertFalse(c.results.favorite_pending)
 
     def test_restart_starts_a_replacement_and_quits(self):
         c = self.controller
