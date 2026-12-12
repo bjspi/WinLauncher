@@ -11,58 +11,38 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QMimeData, QPropertyAnimation, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QKeySequence, QMouseEvent, QShortcut, QWheelEvent
+from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
-    QAbstractScrollArea,
     QApplication,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QFrame,
-    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListWidget,
     QListWidgetItem,
     QPlainTextEdit,
     QPushButton,
-    QScrollArea,
     QStackedWidget,
-    QStyle,
-    QStyledItemDelegate,
-    QStyleOptionViewItem,
     QVBoxLayout,
     QWidget,
 )
 from shiboken6 import isValid
 
 from winlauncher import __version__
-from winlauncher.catalog.analysis import LOW_WEIGHT, Suggestion, SuggestionKind, analyze
-from winlauncher.catalog.model import CatalogSource, FolderDepth, path_key
-from winlauncher.catalog.priority import (
-    AttributePriority,
-    ExtensionPriority,
-    FolderPriority,
-    NamePriority,
-    SearchPriority,
-)
+from winlauncher.catalog.analysis import Suggestion, SuggestionKind, analyze
 from winlauncher.catalog.store import CatalogStore
 from winlauncher.platform.windows_tools import display_languages
 from winlauncher.plugins.api import Choice
-from winlauncher.search.native_engine import (
-    ENGINE_VARIABLE,
-    native_availability,
-    requested_engine,
-)
 from winlauncher.settings import (
     AUTO_HIDE_RANGE_SECONDS,
     AUTO_HIDE_TYPED_RANGE_SECONDS,
@@ -74,29 +54,40 @@ from winlauncher.settings import (
     Settings,
     SettingsFile,
     WindowsSettingsDetail,
-    priority_rules,
     read_exported_settings,
 )
 from winlauncher.ui.about import open_data_folder, show_log_file
 from winlauncher.ui.bar_placement import BarPlacement
 from winlauncher.ui.commands import CommandList
+from winlauncher.ui.folder_list import PathList, SearchFolderList
 from winlauncher.ui.messages import ERROR, INFO, WARNING, ask, message
 from winlauncher.ui.plugin_dialogs import choose_items
 from winlauncher.ui.plugin_sources import SourceWatcher
 from winlauncher.ui.plugins import PluginScheduler
+from winlauncher.ui.ranking_settings import RankingPages
 from winlauncher.ui.settings_search import SettingEntry, SettingsSearch
+from winlauncher.ui.settings_widgets import (
+    NavDelegate,
+    PageList,
+    PageSpec,
+    SaveStatus,
+    engine_chip,
+    reveal_setting,
+    settings_button,
+    settings_page,
+    shortcuts_page,
+    split_commas,
+    split_lines,
+    with_unit,
+)
 from winlauncher.ui.tasks import BackgroundTasks, TaskCategory
 from winlauncher.ui.theme import app_icon, colors, theme
 from winlauncher.ui.website_icons import WebsiteIcons
 from winlauncher.ui.websites import WebsiteList
 from winlauncher.ui.widgets import (
     Card,
-    FlowLayout,
     NumberField,
-    PageHeader,
-    Spinner,
     ToggleSwitch,
-    key_caps,
     line_icon,
     pick_path,
     pick_save_path,
@@ -109,30 +100,18 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-ADVANCED_RULE_FIELDS = ("name_priorities", "extension_priorities", "attribute_priorities")
-SAVED_MESSAGE_MS = 2500  # How long the footer confirms a save before it fades.
-SAVED_FADE_MS = 500  # How long the confirmation takes to fade out.
 CHANGE_SAVE_MS = 300  # A switch, choice or list edit is saved this soon.
 TYPING_SAVE_MS = 1000  # Typed text is saved once typing paused this long.
-FOUND_MS = 1600  # How long a setting chosen from search stays lit.
-REVEAL_MARGIN = 60  # Room above and below a setting scrolled into view.
 EXPORT_FILE_NAME = "WinLauncher settings.json"
 SETTINGS_FILE_FILTER = "WinLauncher settings (*.json)"
-FOLDER_PRIORITY_FORMAT = "25 | D:\\Projects | high"
 # The opening size until the user resizes the window, lower on a small screen;
 # longer pages scroll.
 DIALOG_SIZE = QSize(920, 780)
 SCREEN_MARGIN = 40  # Kept free above and below the dialog.
 SIDEBAR_WIDTH = 228
 NAV_ICON_SIZE = 18
-NAV_INDENT = 18  # A plugin's page below Plugins in the page list.
 PLUGINS = "Plugins"
 BRAND_ICON_SIZE = 32
-PAGE_MARGINS = (32, 26, 32, 24)  # Left, top, right, bottom around a page's cards.
-PAGE_SPACING = 10
-PATH_LIST_HEIGHT = 132
-DEPTH_CHOICES = 10  # Levels offered for a search folder; the file allows more.
-DEPTH_ROLE = Qt.ItemDataRole.UserRole + 1  # A search folder row's depth, None for all.
 APPEARANCE_CHOICES = (
     ("Match Windows", Appearance.SYSTEM),
     ("Light", Appearance.LIGHT),
@@ -143,508 +122,6 @@ WINDOWS_SETTINGS_DETAIL_CHOICES = (
     ("Pages only", WindowsSettingsDetail.PAGES),
 )
 PATTERNS_HEIGHT = 150
-PRIORITIES_HEIGHT = 180
-RULES_HEIGHT = 300
-
-
-@dataclass(frozen=True)
-class AdvancedRules:
-    names: tuple[NamePriority, ...]
-    extensions: tuple[ExtensionPriority, ...]
-    attributes: tuple[AttributePriority, ...]
-
-
-def format_folder_priorities(rules: tuple[FolderPriority, ...]) -> str:
-    return "\n".join(f"{rule.weight} | {rule.path} | {rule.search_priority}" for rule in rules)
-
-
-def parse_folder_priorities(text: str) -> tuple[FolderPriority, ...]:
-    """One `weight | absolute folder | optional search priority` rule per line."""
-    rules = []
-    for number, line in enumerate(text.splitlines(), start=1):
-        if line.strip():
-            rules.append(_parse_folder_priority(number, line))
-    return tuple(rules)
-
-
-def _parse_folder_priority(number: int, line: str) -> FolderPriority:
-    parts = [part.strip() for part in line.split("|")]
-    if len(parts) not in (2, 3):
-        raise ValueError(f"Ranking line {number}: use {FOLDER_PRIORITY_FORMAT}")
-    weight, folder = parts[0], parts[1]
-    search = parts[2] if len(parts) == 3 else SearchPriority.NORMAL
-    try:
-        boost = int(weight)
-    except ValueError:
-        raise ValueError(f"Ranking line {number}: the boost must be a whole number.") from None
-    if not Path(folder).is_absolute():
-        raise ValueError(f"Ranking line {number}: the folder must be an absolute path.")
-    return FolderPriority(folder, boost, search)
-
-
-def format_advanced_rules(settings: Settings) -> str:
-    rules = {
-        name: [asdict(rule) for rule in getattr(settings, name)] for name in ADVANCED_RULE_FIELDS
-    }
-    return json.dumps(rules, indent=2)
-
-
-def parse_advanced_rules(text: str) -> AdvancedRules:
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"Advanced rules are not valid JSON: {exc}") from None
-    if not isinstance(data, dict):
-        raise ValueError("Advanced rules must be a JSON object.")
-    unknown = data.keys() - set(ADVANCED_RULE_FIELDS)
-    if unknown:
-        raise ValueError("Unknown advanced rule keys: " + ", ".join(sorted(unknown)))
-    return AdvancedRules(
-        names=priority_rules("name_priorities", data.get("name_priorities", [])),
-        extensions=priority_rules("extension_priorities", data.get("extension_priorities", [])),
-        attributes=priority_rules("attribute_priorities", data.get("attribute_priorities", [])),
-    )
-
-
-def _split_lines(text: str) -> tuple[str, ...]:
-    return tuple(line.strip() for line in text.splitlines() if line.strip())
-
-
-def _split_commas(text: str) -> tuple[str, ...]:
-    return tuple(part.strip() for part in text.split(",") if part.strip())
-
-
-def _button(text: str, slot: Callable[[], None]) -> QPushButton:
-    button = QPushButton(text)
-    button.setCursor(Qt.CursorShape.PointingHandCursor)
-    button.clicked.connect(slot)
-    return button
-
-
-class _PageScroll(QScrollArea):
-    """A settings page's scroll area that leaves the wheel to a scrolling list below it.
-
-    Qt hands the wheel to the page once a list reached its end, so one turn of the
-    wheel would scroll the list and then the page. Over a list or text box that
-    scrolls itself, the page therefore stays put.
-    """
-
-    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802 - Qt override.
-        under = self.viewport().childAt(event.position().toPoint())
-        if _inside_scrolling_box(under, self.viewport()):
-            event.accept()
-        else:
-            super().wheelEvent(event)
-
-
-def _inside_scrolling_box(widget: QWidget | None, page: QWidget) -> bool:
-    """Whether `widget` lies in a list or text box of `page` that has more to scroll."""
-    while widget is not None and widget is not page:
-        if isinstance(widget, QAbstractScrollArea) and widget.verticalScrollBar().maximum() > 0:
-            return True
-        widget = widget.parentWidget()
-    return False
-
-
-def _page(title: str, subtitle: str, sections: list[QWidget]) -> QScrollArea:
-    """A scrolling settings page: its header, then its cards and notes."""
-    content = QWidget()
-    content.setObjectName("page")
-    layout = QVBoxLayout(content)
-    layout.setContentsMargins(*PAGE_MARGINS)
-    layout.setSpacing(PAGE_SPACING)
-    layout.addWidget(PageHeader(title, subtitle))
-    for section in sections:
-        layout.addWidget(section)
-    layout.addStretch(1)
-    scroll = _PageScroll()
-    scroll.setObjectName("pageScroll")
-    scroll.setWidgetResizable(True)
-    scroll.setFrameShape(QFrame.Shape.NoFrame)
-    scroll.setWidget(content)
-    return scroll
-
-
-# (What it does, keys); each key is drawn as a key cap, alternatives separated by "or".
-SHORTCUTS = (
-    (
-        "Search bar",
-        (
-            ("Open the search bar", ("Ctrl", "Ctrl"), ("Ctrl", "Alt", "Space")),
-            ("Open the selected result", ("Enter",)),
-            ("Open result 1 to 9", ("Ctrl", "1…9")),
-            ("Show it in its folder", ("Ctrl", "Enter")),
-            ("Run the app as administrator", ("Ctrl", "Shift", "Enter")),
-            (
-                "Run a menu command with its shortcut",
-                ("Alt", "Enter"),
-                ("Ctrl", "Alt", "1…9"),
-            ),
-            ("Copy or cut the file for Explorer", ("Ctrl", "C"), ("Ctrl", "X")),
-            ("Copy its path", ("Ctrl", "Shift", "C")),
-            ("Add or remove a favorite", ("Ctrl", "D")),
-            ("Only files, folders or apps", ("Alt", "1…3")),
-            ("All kinds again", ("Alt", "0")),
-            ("More actions for the result", ("Shift", "F10")),
-            ("Windows' own menu for the result", ("Shift", "Right-click")),
-            ("Settings", ("Ctrl", ",")),
-            ("Close the bar", ("Esc",)),
-        ),
-    ),
-    (
-        "Explorer and dialogs",
-        (
-            ("Search the open Explorer folder", ("Type",)),
-            ("Jump a dialog to the Explorer folder", ("Ctrl", "G")),
-            ("Give typed text back to the dialog", ("Esc",)),
-        ),
-    ),
-)
-
-
-def _shortcuts_page() -> list[QWidget]:
-    sections: list[QWidget] = []
-    for title, rows in SHORTCUTS:
-        card = Card()
-        for action, *combinations in rows:
-            card.add_row(action, "", key_caps(*combinations))
-        sections += [section_title(title), card]
-    return sections
-
-
-def _with_unit(field: QWidget, unit: str) -> QWidget:
-    """A row control: the field with its unit beside it."""
-    control = QWidget()
-    layout = QHBoxLayout(control)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(8)
-    layout.addWidget(field)
-    label = QLabel(unit)
-    label.setObjectName("unit")
-    layout.addWidget(label)
-    return control
-
-
-def _note(text: str) -> QLabel:
-    label = QLabel(text)
-    label.setWordWrap(True)
-    label.setObjectName("muted")
-    return label
-
-
-def dropped_folders(mime: QMimeData) -> list[Path]:
-    """Local folders in a drag; dropped files and remote URLs are ignored."""
-    folders = []
-    for url in mime.urls():
-        if url.isLocalFile():
-            path = Path(url.toLocalFile())
-            if path.is_dir():
-                folders.append(path)
-    return folders
-
-
-class FolderDropList(QListWidget):
-    """A list that accepts folders dragged from Explorer, several at a time."""
-
-    folders_dropped = Signal(list)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAcceptDrops(True)
-        self.setDragDropMode(QListWidget.DragDropMode.DropOnly)
-        self.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
-
-    def dragEnterEvent(self, event) -> None:
-        if dropped_folders(event.mimeData()):
-            event.acceptProposedAction()
-        else:
-            event.ignore()
-
-    def dragMoveEvent(self, event) -> None:
-        self.dragEnterEvent(event)
-
-    def dropEvent(self, event) -> None:
-        folders = dropped_folders(event.mimeData())
-        if not folders:
-            event.ignore()
-            return
-        event.acceptProposedAction()
-        self.folders_dropped.emit(folders)
-
-
-class PathList(QWidget):
-    """An editable list of folders, without duplicate Windows path identities.
-
-    Folders can be added with the button or dragged in from Explorer. Each row keeps
-    its path apart from its text, which subclasses may extend.
-    """
-
-    def __init__(self, paths: tuple[str, ...], accessible_name: str, parent=None):
-        super().__init__(parent)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        self.list = FolderDropList()
-        self.list.setObjectName("itemList")
-        self.list.setFixedHeight(PATH_LIST_HEIGHT)
-        self.list.setAccessibleName(accessible_name)
-        self.list.setToolTip("Drag folders here from Explorer, or use Add folder…")
-        # A long path is shortened in its middle, keeping its drive and the row's details.
-        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
-        self.list.folders_dropped.connect(self.add_folders)
-        layout.addWidget(self.list)
-        self.buttons = FlowLayout()  # Wraps in a narrow window instead of cutting labels.
-        add, remove = QPushButton("Add folder…"), QPushButton("Remove selected")
-        add.clicked.connect(self.add_folder)
-        remove.clicked.connect(self.remove_selected)
-        self.buttons.addWidget(add)
-        self.buttons.addWidget(remove)
-        layout.addLayout(self.buttons)
-        for path in paths:
-            self._add_row(path)
-
-    def _add_row(self, path: str) -> QListWidgetItem:
-        item = QListWidgetItem(path)
-        item.setData(Qt.ItemDataRole.UserRole, path)
-        item.setToolTip(path)
-        self.list.addItem(item)
-        return item
-
-    def add_folder(self) -> None:
-        if folder := pick_path(self, "Choose folder"):
-            self.add_folders([folder])
-
-    def add_folders(self, folders: list[Path]) -> None:
-        known = {path_key(path) for path in self.paths()}
-        for folder in folders:
-            if path_key(folder) not in known:
-                known.add(path_key(folder))
-                self._add_row(str(folder))
-
-    def remove_selected(self) -> None:
-        for item in self.list.selectedItems():
-            self.list.takeItem(self.list.row(item))
-
-    def paths(self) -> tuple[str, ...]:
-        return tuple(item.data(Qt.ItemDataRole.UserRole) for item in self._items())
-
-    def _items(self) -> list[QListWidgetItem]:
-        return [self.list.item(row) for row in range(self.list.count())]
-
-
-class SearchFolderList(PathList):
-    """Search folders, each with how many levels below it are listed.
-
-    The depth of the selected folders is chosen beside the buttons; a row shows
-    its own, such as D:\\Projects · 3 levels.
-    """
-
-    def __init__(
-        self,
-        paths: tuple[str, ...],
-        depths: tuple[FolderDepth, ...],
-        catalog: CatalogStore | None = None,
-        parent=None,
-    ):
-        self._depths = {path_key(rule.path): rule.levels for rule in depths}
-        self.catalog = catalog  # Counts each folder's entries; None shows no counts.
-        super().__init__(paths, "Search folders", parent)
-        self.depth = QComboBox()
-        self.depth.setAccessibleName("Depth of the selected search folders")
-        self.depth.setToolTip(
-            "How many levels below the folder are searched, such as 3 for D:\\Projects: "
-            "its groups, their projects and what lies directly in them."
-        )
-        self.depth.addItem("All levels", None)
-        for levels in range(1, DEPTH_CHOICES + 1):
-            self.depth.addItem(_levels_text(levels), levels)
-        label = QLabel("Depth")
-        label.setObjectName("unit")
-        depth = QWidget()  # The label stays with its list when the buttons wrap.
-        depth_layout = QHBoxLayout(depth)
-        depth_layout.setContentsMargins(0, 0, 0, 0)
-        depth_layout.addWidget(label)
-        depth_layout.addWidget(self.depth)
-        self.buttons.addWidget(depth)
-        self.depth.activated.connect(self._depth_chosen)
-        self.list.itemSelectionChanged.connect(self._show_selected_depth)
-        self.effect = QLabel()  # What the selected folder's depth leaves out.
-        self.effect.setObjectName("unit")
-        self.effect.setWordWrap(True)
-        self.layout().addWidget(self.effect)
-        self._show_selected_depth()
-
-    def depths(self) -> tuple[FolderDepth, ...]:
-        """The limited folders among the listed ones."""
-        limited = []
-        for item in self._items():
-            levels = item.data(DEPTH_ROLE)
-            if levels is not None:
-                limited.append(FolderDepth(item.data(Qt.ItemDataRole.UserRole), levels))
-        return tuple(limited)
-
-    def _add_row(self, path: str) -> QListWidgetItem:
-        item = super()._add_row(path)
-        self._set_depth(item, self._depths.get(path_key(path)))
-        return item
-
-    def set_depth(self, path: str, levels: int | None) -> None:
-        """Give the listed folder `path` a depth, such as a suggestion of the analysis."""
-        for item in self._items():
-            if path_key(item.data(Qt.ItemDataRole.UserRole)) == path_key(path):
-                self._set_depth(item, levels)
-        self._show_selected_depth()
-
-    def _set_depth(self, item: QListWidgetItem, levels: int | None) -> None:
-        path = item.data(Qt.ItemDataRole.UserRole)
-        item.setData(DEPTH_ROLE, levels)
-        parts = [path]
-        if levels is not None:
-            parts.append(_levels_text(levels))
-        if (count := self._listed(path)) is not None:
-            parts.append(f"{count:,} entries")
-        item.setText("   ·   ".join(parts))
-
-    def _listed(self, path: str) -> int | None:
-        """Entries the catalog lists for the folder now; None without the catalog."""
-        if self.catalog is None:
-            return None
-        return self.catalog.count_listed(CatalogSource(Path(path)).id)
-
-    def _depth_chosen(self, index: int) -> None:
-        levels = self.depth.itemData(index)
-        for item in self.list.selectedItems():
-            self._set_depth(item, levels)
-        self._show_effect()
-
-    def _show_selected_depth(self) -> None:
-        selected = self.list.selectedItems()
-        self.depth.setEnabled(bool(selected))
-        if selected:
-            levels = selected[0].data(DEPTH_ROLE)
-            if self.depth.findData(levels) < 0:  # Set in the settings file beyond the choices.
-                self.depth.addItem(_levels_text(levels), levels)
-            self.depth.setCurrentIndex(self.depth.findData(levels))
-        self._show_effect()
-
-    def _show_effect(self) -> None:
-        """For the selected folder with a depth: what of its entries listed now goes."""
-        selected = self.list.selectedItems()
-        levels = selected[0].data(DEPTH_ROLE) if selected else None
-        if self.catalog is None or levels is None:
-            self.effect.hide()
-            return
-        path = selected[0].data(Qt.ItemDataRole.UserRole)
-        source = CatalogSource(Path(path)).id
-        deeper = self.catalog.count_deeper(source, Path(path), levels)
-        listed = self.catalog.count_listed(source)
-        self.effect.setText(
-            f"At {_levels_text(levels)}, {deeper:,} of the {listed:,} entries listed now "
-            "go at the next scan."
-            if deeper
-            else f"At {_levels_text(levels)}, all {listed:,} entries listed now stay."
-        )
-        self.effect.show()
-
-
-def _levels_text(levels: int) -> str:
-    return "1 level" if levels == 1 else f"{levels} levels"
-
-
-class _PageSpec(NamedTuple):
-    icon: str | QIcon  # A line icon's name, tinted by the theme, or the icon itself.
-    title: str
-    subtitle: str
-    build: Callable[[], list[QWidget]]
-    # Copies the page's fields into the settings; None for pages without fields.
-    read: Callable[[Settings], Settings] | None = None
-    # The plugin of a page listed below Plugins, shown while that is chosen.
-    plugin_id: str = ""
-
-
-class _PageList(QListWidget):
-    """The page list; it tells when a click ends, after it selected its row."""
-
-    released = Signal()
-
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override.
-        super().mouseReleaseEvent(event)
-        self.released.emit()
-
-
-class _NavDelegate(QStyledItemDelegate):
-    """Indents the plugins' pages below Plugins and fades those turned off."""
-
-    def __init__(self, specs: list[_PageSpec], plugin_on: Callable[[str], bool], parent: QWidget):
-        super().__init__(parent)
-        self.specs = specs
-        self.plugin_on = plugin_on
-
-    def paint(self, painter, option: QStyleOptionViewItem, index) -> None:
-        if plugin_id := self.specs[index.row()].plugin_id:
-            option = QStyleOptionViewItem(option)
-            option.rect.adjust(NAV_INDENT, 0, 0, 0)
-            if not self.plugin_on(plugin_id):
-                # Drawn like a disabled entry, yet still chosen with a click.
-                option.state &= ~QStyle.StateFlag.State_Enabled
-        super().paint(painter, option, index)
-
-
-class SaveStatus(QWidget):
-    """The footer's word on saving: a spinner while edits wait, then a fading confirmation.
-
-    A problem stays until it is cleared.
-    """
-
-    def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
-        self.spinner = Spinner()
-        self.spinner.hide()
-        self.label = QLabel()
-        self.label.setObjectName("savedMessage")
-        self.label.setWordWrap(True)
-        layout.addWidget(self.spinner, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(self.label, 1)
-        self.opacity = QGraphicsOpacityEffect(self)
-        self.setGraphicsEffect(self.opacity)
-        self.fade = QPropertyAnimation(self.opacity, b"opacity", self)
-        self.fade.setDuration(SAVED_FADE_MS)
-        self.fade.setStartValue(1.0)
-        self.fade.setEndValue(0.0)
-        self.fade.finished.connect(self.clear)
-        self.fade_timer = QTimer(self)
-        self.fade_timer.setSingleShot(True)
-        self.fade_timer.setInterval(SAVED_MESSAGE_MS)
-        self.fade_timer.timeout.connect(self.fade.start)
-
-    def text(self) -> str:
-        return self.label.text()
-
-    def saving(self) -> None:
-        self._show("Saving…", "saving", spinning=True)
-
-    def saved(self) -> None:
-        self._show("Settings saved.", "saved")
-        self.fade_timer.start()
-
-    def problem(self, text: str) -> None:
-        self._show(text, "problem")
-
-    def clear(self) -> None:
-        self._show("", "")
-
-    def _show(self, text: str, state: str, *, spinning: bool = False) -> None:
-        self.fade_timer.stop()
-        self.fade.stop()
-        self.opacity.setOpacity(1.0)
-        self.spinner.setVisible(spinning)
-        self.label.setText(text)
-        self.label.setProperty("state", state)
-        self.label.style().unpolish(self.label)
-        self.label.style().polish(self.label)
 
 
 def _remembered_size(path: Path | None) -> QSize:
@@ -692,6 +169,7 @@ class SettingsDialog(QDialog):
         self.size_file = size_file
         self.data_dir = data_dir  # Offers its folder and log file; None leaves them out.
         self.original = settings
+        self.ranking = RankingPages(settings)
         self.result_settings = settings
         self.persist = save
         # Applies imported settings and shows them in a new dialog; None hides Import.
@@ -716,14 +194,14 @@ class SettingsDialog(QDialog):
             (plugins, plugin_folder, plugin_sources, restart) if plugins is not None else None
         )
         self.pages = QStackedWidget()
-        self.nav = _PageList()
+        self.nav = PageList()
         self.nav.released.connect(self._click_ended)
         self._plugin_rows_waiting = False
         self.nav.setObjectName("nav")
         self.nav.setAccessibleName("Settings pages")
         self.nav.setIconSize(QSize(NAV_ICON_SIZE, NAV_ICON_SIZE))
         self._specs = self._page_specs()
-        self.nav.setItemDelegate(_NavDelegate(self._specs, self._plugin_on, self.nav))
+        self.nav.setItemDelegate(NavDelegate(self._specs, self._plugin_on, self.nav))
         # A page is built when it is first shown: building all of them took most
         # of a second. Saving reads only built pages; the others keep `original`.
         self._built: set[int] = set()
@@ -794,10 +272,10 @@ class SettingsDialog(QDialog):
 
     # Pages ----------------------------------------------------------------------
 
-    def _page_specs(self) -> list[_PageSpec]:
+    def _page_specs(self) -> list[PageSpec]:
         plugins = (
             [
-                _PageSpec(
+                PageSpec(
                     "plug",
                     PLUGINS,
                     "Chats and contacts from other programs as results: install them here. "
@@ -810,42 +288,42 @@ class SettingsDialog(QDialog):
             else []
         )
         return [
-            _PageSpec(
+            PageSpec(
                 "sliders",
                 "General",
                 "Startup and how the search bar behaves.",
                 self._general_page,
                 self._read_general,
             ),
-            _PageSpec(
+            PageSpec(
                 "folder",
                 "Search folders",
                 "What WinLauncher indexes. Names and paths stay on this computer.",
                 self._folders_page,
                 self._read_folders,
             ),
-            _PageSpec(
+            PageSpec(
                 "window",
                 "Explorer & dialogs",
                 "Search right where you already are.",
                 self._explorer_page,
                 self._read_explorer,
             ),
-            _PageSpec(
+            PageSpec(
                 "ban",
                 "Exclusions",
                 "Keep folders and files out of the catalog.",
                 self._exclusions_page,
                 self._read_exclusions,
             ),
-            _PageSpec(
+            PageSpec(
                 "globe",
                 "Websites",
                 "Type a keyword to search a website, such as az headphones.",
                 self._websites_page,
                 lambda settings: replace(settings, websites=self.websites.websites()),
             ),
-            _PageSpec(
+            PageSpec(
                 "terminal",
                 "Context menu",
                 "Your own entries in a result's right-click menu, such as Open in Terminal. "
@@ -854,35 +332,35 @@ class SettingsDialog(QDialog):
                 lambda settings: replace(settings, menu_commands=self.menu_commands.commands()),
             ),
             *plugins,
-            _PageSpec(
+            PageSpec(
                 "chart",
                 "Ranking",
                 "Lift or lower folders in the results.",
-                self._ranking_page,
-                self._read_ranking,
+                self.ranking.ranking_page,
+                self.ranking.read_ranking,
             ),
-            _PageSpec(
+            PageSpec(
                 "code",
                 "Advanced rules",
                 "Name, extension and attribute rules as JSON.",
-                self._advanced_page,
-                self._read_advanced,
+                self.ranking.advanced_page,
+                self.ranking.read_advanced,
             ),
-            _PageSpec(
+            PageSpec(
                 "keyboard",
                 "Shortcuts",
                 "Everything WinLauncher does from the keyboard.",
-                _shortcuts_page,
+                shortcuts_page,
             ),
         ]
 
-    def _plugin_specs(self) -> list[_PageSpec]:
+    def _plugin_specs(self) -> list[PageSpec]:
         """A page per loaded plugin, holding its card."""
         from winlauncher.ui.plugin_settings import plugin_icon  # It builds on this module.
 
         host = self._plugin_arguments[0].host
         return [
-            _PageSpec(
+            PageSpec(
                 plugin_icon(plugin, host.source(plugin.id)),
                 plugin.label,
                 "A keyword puts the plugin on top, @keyword answers from it alone.",
@@ -935,7 +413,7 @@ class SettingsDialog(QDialog):
             return
         self._built.add(row)
         spec = self._specs[row]
-        page = _page(spec.title, spec.subtitle, spec.build())
+        page = settings_page(spec.title, spec.subtitle, spec.build())
         placeholder = self.pages.widget(row)
         self.pages.insertWidget(row, page)
         self.pages.removeWidget(placeholder)
@@ -1001,7 +479,7 @@ class SettingsDialog(QDialog):
         while not target.isVisibleTo(content) and target.parentWidget() is not content:
             target = target.parentWidget()  # A folded detail: show its card instead.
         # After the page's layout, so the row's position is known.
-        QTimer.singleShot(0, scroll, lambda: _reveal(scroll, target))
+        QTimer.singleShot(0, scroll, lambda: reveal_setting(scroll, target))
 
     def build_all_pages(self) -> None:
         """Build the pages not shown yet, such as for code that reads their fields."""
@@ -1084,7 +562,7 @@ class SettingsDialog(QDialog):
         details = QHBoxLayout()
         details.setSpacing(6)
         details.addWidget(version)
-        details.addWidget(_engine_chip())
+        details.addWidget(engine_chip())
         details.addStretch(1)
         names.addWidget(product)
         names.addLayout(details)
@@ -1175,21 +653,21 @@ class SettingsDialog(QDialog):
         bar.add_row(
             "Double-Ctrl speed",
             "How quickly the second Ctrl press must follow the first.",
-            _with_unit(self.ctrl_interval, "ms"),
+            with_unit(self.ctrl_interval, "ms"),
         )
         bar.add_row(
             "Close search bar after switching windows",
             "Seconds the empty bar stays open once another window has the focus. 0 keeps it open.",
-            _with_unit(self.auto_hide_delay, "s"),
+            with_unit(self.auto_hide_delay, "s"),
         )
         bar.add_row(
             "Close search bar with text after switching",
             "The same with text typed in the bar, so a search you still need lasts longer. "
             "0 keeps it open.",
-            _with_unit(self.auto_hide_typed_delay, "s"),
+            with_unit(self.auto_hide_typed_delay, "s"),
         )
         bar.add_row(
-            "Maximum results", "How many results a search lists.", _with_unit(self.limit, "")
+            "Maximum results", "How many results a search lists.", with_unit(self.limit, "")
         )
         self.file_preview = ToggleSwitch("Preview the selected file with Alt+P")
         self.file_preview.setChecked(settings.file_preview)
@@ -1226,14 +704,14 @@ class SettingsDialog(QDialog):
             "Export settings",
             "Save all settings to a file, for another computer or as a backup. "
             "Plugin sign-ins are not included.",
-            _button("Export…", self.export_settings),
+            settings_button("Export…", self.export_settings),
         )
         if self.replace_all is not None:
             transfer.add_row(
                 "Import settings",
                 "Replace all settings with exported ones. Search folders that do not exist on "
                 "this computer are kept, but find nothing.",
-                _button("Import…", self.import_settings),
+                settings_button("Import…", self.import_settings),
             )
         return [
             section_title("Startup"),
@@ -1359,9 +837,8 @@ class SettingsDialog(QDialog):
         elif suggestion.kind == SuggestionKind.PROJECTS:
             self.code_projects.setChecked(True)
         else:
-            line = f"{LOW_WEIGHT} | {suggestion.path} | {SearchPriority.LOW}"
-            current = self.priorities.toPlainText().rstrip("\n")
-            self.priorities.setPlainText(f"{current}\n{line}" if current else line)
+            self._build_page(self._row("Ranking"))
+            self.ranking.lower_folder(suggestion.path)
 
     def current_page(self) -> str:
         """The title of the page shown, such as Plugins or a plugin's name."""
@@ -1378,7 +855,7 @@ class SettingsDialog(QDialog):
     def _folders_page(self) -> list[QWidget]:
         settings = self.original
         self.roots = SearchFolderList(settings.roots, settings.folder_depths, self.catalog)
-        self.analyze_button = _button("Analyze…", self.analyze_catalog)
+        self.analyze_button = settings_button("Analyze…", self.analyze_catalog)
         self.code_projects = ToggleSwitch("List code projects with their top level only")
         self.code_projects.setChecked(settings.code_projects_top_level)
         self.apps = ToggleSwitch("Include Start menu, Store and registered applications")
@@ -1462,12 +939,12 @@ class SettingsDialog(QDialog):
         catalog.add_row(
             "Full refresh every",
             "Complete rescans. Folder watching applies changes live in between.",
-            _with_unit(self.scan_interval, "s"),
+            with_unit(self.scan_interval, "s"),
         )
         catalog.add_row(
             "Content search threads",
             "Parallel file scans for contains:. More can mean more disk activity.",
-            _with_unit(self.content_threads, ""),
+            with_unit(self.content_threads, ""),
         )
         return [folders, section_title("Catalog"), catalog]
 
@@ -1577,52 +1054,6 @@ class SettingsDialog(QDialog):
         card.add_block("", "", self.menu_commands)
         return [card]
 
-    def _ranking_page(self) -> list[QWidget]:
-        settings = self.original
-        self.rank_projects = ToggleSwitch("Rank code projects first")
-        self.rank_projects.setChecked(settings.rank_code_projects)
-        projects = Card()
-        projects.add_row(
-            "Code projects first",
-            "Lift the folders of code projects, such as git checkouts, in the results; "
-            "typing a project's name finds its folder first.",
-            self.rank_projects,
-        )
-        self.priorities = QPlainTextEdit(format_folder_priorities(settings.folder_priorities))
-        self.priorities.setPlaceholderText(f"{FOLDER_PRIORITY_FORMAT}\n-20 | C:\\Archive | low")
-        self.priorities.setAccessibleName("Folder priorities, one per line")
-        self.priorities.setMinimumHeight(PRIORITIES_HEIGHT)
-        card = Card()
-        card.add_block(
-            "Folder priorities",
-            "One per line: boost from -100 to 100 | folder | optional class (high, normal, "
-            "low or ignored). The most specific folder wins.",
-            self.priorities,
-        )
-        note = _note(
-            "Favorites and what you open also lift results. Exact names and name prefixes "
-            "score highest."
-        )
-        return [projects, card, note]
-
-    def _advanced_page(self) -> list[QWidget]:
-        settings = self.original
-        self.rule_json = QPlainTextEdit(format_advanced_rules(settings))
-        self.rule_json.setAccessibleName("Advanced priority rules as JSON")
-        self.rule_json.setObjectName("code")
-        self.rule_json.setMinimumHeight(RULES_HEIGHT)
-        card = Card()
-        card.add_block(
-            "Rules",
-            "Filename regex, extension and Windows attribute rules. Each has a "
-            "search_priority (ignored, low, normal, high) and a weight from -100 to 100.",
-            self.rule_json,
-        )
-        example = _note(
-            'Example extension rule: {"extension": "bak", "weight": -10, "search_priority": "low"}'
-        )
-        return [card, example]
-
     # Behavior -----------------------------------------------------------------
 
     def _toggle_startup(self, enabled: bool) -> None:
@@ -1657,7 +1088,7 @@ class SettingsDialog(QDialog):
             return
         if folder is not None:
             self.excluded.add_folders([folder])
-        if pattern and pattern not in _split_lines(self.patterns.toPlainText()):
+        if pattern and pattern not in split_lines(self.patterns.toPlainText()):
             self.patterns.appendPlainText(pattern)
 
     def _row(self, title: str) -> int:
@@ -1717,25 +1148,9 @@ class SettingsDialog(QDialog):
         return replace(
             settings,
             excluded_paths=self.excluded.paths(),
-            excluded_patterns=_split_lines(self.patterns.toPlainText()),
-            marker_files=_split_commas(self.markers.text()),
+            excluded_patterns=split_lines(self.patterns.toPlainText()),
+            marker_files=split_commas(self.markers.text()),
             keep_marked_folders=self.keep_marked.isChecked(),
-        )
-
-    def _read_ranking(self, settings: Settings) -> Settings:
-        return replace(
-            settings,
-            rank_code_projects=self.rank_projects.isChecked(),
-            folder_priorities=parse_folder_priorities(self.priorities.toPlainText()),
-        )
-
-    def _read_advanced(self, settings: Settings) -> Settings:
-        advanced = parse_advanced_rules(self.rule_json.toPlainText())
-        return replace(
-            settings,
-            name_priorities=advanced.names,
-            extension_priorities=advanced.extensions,
-            attribute_priorities=advanced.attributes,
         )
 
     def close_at_quit(self) -> None:
@@ -1818,37 +1233,3 @@ class SettingsDialog(QDialog):
         """Keep the edits, then restart WinLauncher, such as to load a new plugin."""
         if self.save() and self.restart_app is not None:
             self.restart_app()
-
-
-def _reveal(scroll: QScrollArea, row: QWidget) -> None:
-    """Scroll `row` into view and light it up until `FOUND_MS` passed."""
-    scroll.ensureWidgetVisible(row, 0, REVEAL_MARGIN)
-    row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-    _set_found(row, True)
-    QTimer.singleShot(FOUND_MS, row, lambda: _set_found(row, False))
-
-
-def _set_found(row: QWidget, found: bool) -> None:
-    row.setProperty("found", found)
-    row.style().unpolish(row)
-    row.style().polish(row)
-
-
-def _engine_chip() -> QLabel:
-    """Which engine searches: Rust, or Python with the reason in the tooltip."""
-    try:
-        python_requested = requested_engine() == "python"
-    except ValueError:
-        python_requested = False  # The search itself reports the invalid setting.
-    availability = native_availability()
-    rust = availability.module is not None and not python_requested
-    chip = QLabel("Rust" if rust else "Python")
-    chip.setObjectName("rustChip" if rust else "engineChip")
-    chip.setToolTip(
-        "Searches with the fast Rust engine."
-        if rust
-        else "Searches with the slower Python engine. "
-        + (availability.reason or f"{ENGINE_VARIABLE}=python is set.")
-    )
-    chip.setAccessibleName(f"Search engine: {chip.text()}")
-    return chip

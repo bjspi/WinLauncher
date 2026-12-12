@@ -225,7 +225,7 @@ class DialogFlowTest(LauncherTest):
             patch.object(updater, "check_now") as check,
             patch.object(updater, "apply") as apply,
             patch(
-                "winlauncher.ui.controller.messages.show_message", return_value="Cancel"
+                "winlauncher.ui.release_updates.messages.show_message", return_value="Cancel"
             ) as offer,
         ):
             self.controller.tray.update.trigger()
@@ -271,7 +271,7 @@ class DialogFlowTest(LauncherTest):
             message(None, "Background notice", "Unowned decisions also hide the bar.")
         self.window.present()
         with patch.object(InfoDialog, "exec", run):
-            self.controller._offer_update(Release(1, 2, 3))
+            self.controller.updates.offer_update(Release(1, 2, 3))
         self.window.present()
         with patch.object(ExcludeFolderDialog, "exec", run):
             self.controller.exclude_folder(self.root, is_folder=True)

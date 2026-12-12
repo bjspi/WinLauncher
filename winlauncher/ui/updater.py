@@ -69,6 +69,7 @@ class ReleaseUpdater(QObject):
         self._update_output: list[str] = []
         self._rewritten_tag: str | None = None  # Checked if fast-forwarding to it fails.
         self.forced = False  # Whether the running or last update was a forced one.
+        self._stopped = False
         self._confirming = False  # Asking whether a new tag's release is published.
         self.ask_published: PublishedCheck = self._ask_published
         self._network: QNetworkAccessManager | None = None
@@ -104,15 +105,23 @@ class ReleaseUpdater(QObject):
     def start_watching(self) -> None:
         if not self.supported or self._timer.isActive() or automatic_network_off():
             return
+        self._stopped = False
         self._timer.start()
-        QTimer.singleShot(FIRST_CHECK_DELAY_MS, self._check_in_background)
+        QTimer.singleShot(FIRST_CHECK_DELAY_MS, self, self._check_in_background)
 
     def stop(self) -> None:
+        # The delayed startup check and a pending HTTP reply may still arrive.
+        self._stopped = True
         self._timer.stop()
         self._unpublished_retry.stop()
         for process in (self._check, self._update):
             if process is not None:
+                process.finished.disconnect()
+                process.errorOccurred.disconnect()
                 process.kill()
+                process.deleteLater()
+        self._check = self._update = None
+        self._confirming = False
 
     def apply(self) -> None:
         """Fast-forward the checkout to the newest release.
@@ -203,7 +212,7 @@ class ReleaseUpdater(QObject):
             self._start_check()
 
     def _check_in_background(self) -> None:
-        if not (self.updating or self._check is not None or self._confirming):
+        if not (self._stopped or self.updating or self._check is not None or self._confirming):
             self._start_check()
 
     def _start_check(self) -> None:
@@ -226,6 +235,8 @@ class ReleaseUpdater(QObject):
 
     def _confirmed(self, release: Release, published: bool | None) -> None:
         """Offer `release` only once installing it can download its engine wheel."""
+        if self._stopped:
+            return
         self._confirming = False
         if published and self.root is not None:
             # The checkout fetches the release now, so its changes can be shown offline.

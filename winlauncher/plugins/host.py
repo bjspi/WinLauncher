@@ -9,24 +9,23 @@ and survive a failed refresh.
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import shutil
 import threading
 import time
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from winlauncher.calculator import Calculation
 from winlauncher.catalog.model import normalize
 from winlauncher.connectivity import InternetState, InternetStatus
+from winlauncher.plugins import cache
 from winlauncher.plugins.api import (
     PLUGIN_FAILURES,
     Answer,
     Ask,
-    Chip,
     Choose,
     Form,
     Plugin,
@@ -60,8 +59,6 @@ from winlauncher.plugins.search import (
 from winlauncher.search.query import SearchQuery
 from winlauncher.search.syntax_help import SyntaxTip
 
-MAX_ITEMS = 5000  # Per plugin; more would slow down every keystroke.
-CACHE_FILE = "items.json"
 logger = logging.getLogger(__name__)
 
 
@@ -270,18 +267,11 @@ class PluginHost:
         """
         loaded = False
         for plugin_id, entry in self._entries.items():
-            path = self.data_dir / plugin_id / CACHE_FILE
-            if not path.exists():
-                continue
             started = time.perf_counter()
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                items = tuple(_item_from_json(value) for value in data["items"][:MAX_ITEMS])
-                refreshed = float(data["refreshed"])
-                listed_by = str(data.get("version", ""))
-            except (OSError, ValueError, KeyError, TypeError) as exc:
-                logger.warning("Cached items of plugin %s ignored: %s", plugin_id, exc)
+            listing = cache.load(self.data_dir / plugin_id)
+            if listing is None:
                 continue
+            items, refreshed, listed_by = listing.items, listing.refreshed, listing.version
             version = self.source(plugin_id).version
             outdated = listed_by != version
             if outdated:
@@ -335,7 +325,7 @@ class PluginHost:
             except SetupRequired as exc:
                 # Signed out or never set up: what it listed before is no longer the user's.
                 logger.info("Plugin %s needs setup: %s", plugin_id, exc)
-                (self.data_dir / plugin_id / CACHE_FILE).unlink(missing_ok=True)
+                cache.forget(self.data_dir / plugin_id)
                 return self._set(entry, PluginState(error=str(exc), needs_setup=True))
             except PluginError as exc:
                 logger.info("Plugin %s refresh failed: %s", plugin_id, exc)
@@ -387,7 +377,7 @@ class PluginHost:
     def forget(self, plugin_id: str) -> None:
         """Drop the plugin's items, such as after signing out."""
         entry = self._entries[plugin_id]
-        (self.data_dir / plugin_id / CACHE_FILE).unlink(missing_ok=True)
+        cache.forget(self.data_dir / plugin_id)
         self._set(entry, PluginState())
 
     def _set(self, entry: _Entry, state: PluginState, *, prepare: bool = True) -> PluginState:
@@ -402,20 +392,8 @@ class PluginHost:
 
     def _write_cache(self, plugin_id: str, items: tuple[PluginItem, ...], refreshed: float) -> None:
         """Keep the items for the next start, with the plugin version that listed them."""
-        path = self.data_dir / plugin_id / CACHE_FILE
-        data = {
-            "refreshed": refreshed,
-            "version": self.source(plugin_id).version,
-            "items": [asdict(item) for item in items],
-        }
-        try:
-            temporary = path.with_suffix(".tmp")
-            temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-            temporary.replace(path)
-        except (OSError, TypeError, ValueError) as exc:
-            logger.warning("Items of plugin %s not cached: %s", plugin_id, exc)
-
-    # Search and actions -----------------------------------------------------
+        listing = cache.CachedItems(items, refreshed, self.source(plugin_id).version)
+        cache.save(self.data_dir / plugin_id, listing)
 
     def search(
         self,
@@ -751,16 +729,6 @@ def _validated(items: object) -> tuple[PluginItem, ...]:
             continue
         seen.add(item.key)
         result.append(item)
-        if len(result) >= MAX_ITEMS:
+        if len(result) >= cache.MAX_ITEMS:
             break
     return tuple(result)
-
-
-def _item_from_json(value: object) -> PluginItem:
-    if not isinstance(value, dict):
-        raise ValueError("cached item is no object")
-    values = dict(value)
-    values["keywords"] = tuple(values.get("keywords", ()))
-    values["routes"] = tuple(values.get("routes", ()))
-    values["chips"] = tuple(Chip(**chip) for chip in values.get("chips", ()))
-    return PluginItem(**values)

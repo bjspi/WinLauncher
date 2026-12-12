@@ -20,7 +20,6 @@ from PySide6.QtCore import QObject, QProcess, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QPlainTextEdit
 
-from winlauncher import __version__
 from winlauncher.actions import ExplorerTarget, ItemActions
 from winlauncher.catalog import storage
 from winlauncher.catalog.indexer import CatalogIndexer
@@ -29,7 +28,6 @@ from winlauncher.catalog.sources import catalog_sources
 from winlauncher.catalog.store import CatalogStore
 from winlauncher.commands import MenuCommand
 from winlauncher.crash_report import LOG_FILE
-from winlauncher.install import mark_reinstall_pending
 from winlauncher.platform.changes import FileChange, FolderChange, WatchFailed, WatchRestored
 from winlauncher.platform.gesture import (
     ExplorerTyping,
@@ -39,7 +37,6 @@ from winlauncher.platform.gesture import (
     ShowRequested,
     ViewKind,
 )
-from winlauncher.platform.git import release_changes
 from winlauncher.platform.known_folders import variable_folders
 from winlauncher.platform.launcher import PACKAGE_PARENT, application_command
 from winlauncher.platform.shell import application_root_paths, open_path, shell_folders
@@ -52,7 +49,6 @@ from winlauncher.plugins.host import PluginHost
 from winlauncher.plugins.registry import discover_plugins
 from winlauncher.plugins.search import PluginHit
 from winlauncher.plugins.sources import CLONES_FOLDER, Offer, PluginSources
-from winlauncher.releases import Release, install_command
 from winlauncher.search.commands import CommandHit
 from winlauncher.search.native_engine import native_availability, warm_search_index
 from winlauncher.search.navigation import FolderNames
@@ -76,6 +72,7 @@ from winlauncher.ui.preview import (
     load_plugin_preview,
     load_preview,
 )
+from winlauncher.ui.release_updates import ReleaseUpdates
 from winlauncher.ui.result_rows import LauncherHit
 from winlauncher.ui.search_session import SearchSession
 from winlauncher.ui.settings import SettingsDialog
@@ -84,7 +81,6 @@ from winlauncher.ui.status import ProblemTopic, StatusBoard
 from winlauncher.ui.tasks import BackgroundTasks, TaskCategory
 from winlauncher.ui.theme import colors, theme
 from winlauncher.ui.tray import TrayMenu
-from winlauncher.ui.update_dialog import UpdateCommandDialog
 from winlauncher.ui.updater import ReleaseUpdater
 from winlauncher.ui.website_icons import WebsiteIcons
 from winlauncher.ui.welcome import WelcomeDialog
@@ -197,11 +193,9 @@ class LauncherController(QObject):
             self,
         )
         self.updater = ReleaseUpdater(self)
-        self.update_check_requested = False  # The user asked; report the answer.
-        self.update_release: Release | None = None  # The release the running update installs.
-        self.updater.checked.connect(self._update_checked)
-        self.updater.availability_changed.connect(self._update_available)
-        self.updater.update_finished.connect(self._update_finished)
+        self.updates = ReleaseUpdates(
+            self.updater, self.window, self.tray, self.status, self.data_dir, self.restart
+        )
         self._update_catalog_count()
         self._apply_window_settings(self.settings)
         self._connect_window()
@@ -275,7 +269,7 @@ class LauncherController(QObject):
         self.placement.centered_changed.connect(tray.centered.setChecked)
         tray.opening.connect(self._sync_autostart)
         tray.restart_requested.connect(self.restart)
-        tray.update_requested.connect(self.check_for_updates)
+        tray.update_requested.connect(self.updates.check_for_updates)
         tray.about_requested.connect(self.show_about)
 
     def _connect_indexing(self) -> None:
@@ -1003,149 +997,12 @@ class LauncherController(QObject):
         run_modal(dialog)
         dialog.deleteLater()
 
-    def check_for_updates(self) -> None:
-        if self.updater.updating:
-            return
-        if not self.updater.supported:
-            messages.message(
-                self.window,
-                "Git not found",
-                "WinLauncher looks for new releases with git. Install git to get update notices.",
-                messages.WARNING,
-            )
-            return
-        self.update_check_requested = True
-        self.status.set_activity("Checking for updates…")
-        self.updater.check_now()
-
-    def _update_checked(self, reachable: bool) -> None:
-        if not self.update_check_requested:
-            return
-        self.update_check_requested = False
-        self.status.set_activity("")
-        if not reachable:
-            messages.message(
-                self.window,
-                "Update check failed",
-                "The release list could not be loaded. Try again later.",
-                messages.WARNING,
-            )
-        elif self.updater.latest is None:
-            messages.message(
-                self.window,
-                "WinLauncher is up to date",
-                f"You are running the newest release, {__version__}.",
-                messages.SUCCESS,
-            )
-        else:
-            self._offer_update(self.updater.latest)
-
-    def _offer_update(self, release: Release) -> None:
-        """A checkout updates itself; other installations get the command to run."""
-        if not self.updater.can_apply:
-            dialog = UpdateCommandDialog(
-                release, install_command(self.updater.installation, release), self.window
-            )
-            run_modal(dialog)
-            dialog.deleteLater()
-            return
-        root = self.updater.root
-        answer = messages.show_message(
-            self.window,
-            f"WinLauncher {release.version} is available",
-            f"You are running {__version__}. Update now? A restart finishes the update.",
-            [("Cancel", messages.SECONDARY), ("Update", messages.PRIMARY)],
-            messages.UPDATE,
-            details=lambda: release_changes(root, release.tag) or "No changes to show.",
-            details_labels=("Show changes", "Hide changes"),
-            window_title="Update WinLauncher",
-        )
-        if answer == "Update":
-            self._start_update(release, forced=False)
-
-    def _start_update(self, release: Release, *, forced: bool) -> None:
-        self.update_release = release
-        self.status.set_activity("Updating WinLauncher…")
-        if forced:
-            self.updater.force_apply()
-        else:
-            self.updater.apply()
-
-    def _update_available(self, _available: bool) -> None:
-        latest = self.updater.latest
-        self.tray.set_update_version(latest.version if latest else None)
-        if latest is not None and not self.update_check_requested:
-            self.tray.icon.showMessage(
-                "WinLauncher",
-                f"WinLauncher {latest.version} is available. "
-                f"Choose “Update to {latest.version}” in the tray menu to install it.",
-            )
-
     def _plugin_updates_found(self, offers: list[Offer]) -> None:
         names = ", ".join(f"{offer.name} {offer.version}" for offer in offers)
         self.tray.icon.showMessage(
             "WinLauncher",
             f"Plugin updates: {names}. Install them in Settings → Plugins.",
         )
-
-    def _update_finished(self, succeeded: bool, changed: bool, output: str) -> None:
-        self.status.set_activity("")
-        release, forced = self.update_release, self.updater.forced
-        version = release.version if release else "the new release"
-        if not succeeded:
-            self._update_failed(release, version, output or "No output from git.", forced=forced)
-            return
-        set_aside = "Local changes were set aside (git stash). " if forced else ""
-        if not changed:
-            messages.message(
-                self.window,
-                "WinLauncher is up to date",
-                f"It already runs {version}. {set_aside}".strip(),
-                messages.SUCCESS,
-            )
-            return
-        # The new release's packages, including its Rust engine, install at the next start.
-        mark_reinstall_pending(self.data_dir)
-        restart = messages.show_message(
-            self.window,
-            f"Updated to {version}",
-            f"{set_aside}WinLauncher finishes the update when it starts again. Restart now?",
-            [("Later", messages.SECONDARY), ("Restart now", messages.PRIMARY)],
-            messages.SUCCESS,
-            window_title="Update WinLauncher",
-        )
-        if restart == "Restart now":
-            self.restart()
-
-    def _update_failed(
-        self, release: Release | None, version: str, output: str, *, forced: bool
-    ) -> None:
-        """Explain the failure; git's output stays behind Details. Offer a forced update once."""
-        offer_force = not forced and release is not None
-        buttons = [("Close", messages.SECONDARY)]
-        if offer_force:
-            buttons.append(("Force update…", messages.DANGER))
-        answer = messages.show_message(
-            self.window,
-            "Update failed",
-            f"The update to {version} could not be installed, usually because files in the "
-            "WinLauncher folder were changed locally.",
-            buttons,
-            messages.ERROR,
-            details=output,
-            window_title="Update WinLauncher",
-        )
-        if answer != "Force update…" or release is None:
-            return
-        if messages.ask(
-            self.window,
-            f"Force the update to {version}?",
-            "Local changes to WinLauncher's files are kept aside (git stash) and can be "
-            "restored from there; your settings are not affected.",
-            "Force update",
-            kind=messages.WARNING,
-        ):
-            self._start_update(release, forced=True)
 
     def restart(self) -> None:
         """Start a replacement that waits for this process's lock, then quit."""

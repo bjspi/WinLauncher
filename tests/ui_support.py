@@ -93,6 +93,7 @@ class LauncherTest(unittest.TestCase):
         )
         with (
             patch("winlauncher.ui.controller.BackgroundTasks", DeferredTasks),
+            patch("winlauncher.ui.updater.ReleaseUpdater.start_watching"),
             patch(
                 "winlauncher.ui.controller.discover_plugins", return_value=Discovery(list(plugins))
             ),

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
 from dataclasses import asdict, dataclass, field, fields
 from enum import StrEnum
 from pathlib import Path
 
+from winlauncher.atomic import write_text
 from winlauncher.catalog.exclusions import DEFAULT_MARKER_FILES, ExclusionPolicy
 from winlauncher.catalog.model import (
     FOLDER_DEPTH_RANGE,
@@ -555,14 +555,4 @@ class SettingsFile:
         """Write atomically so a crash never leaves a truncated settings file."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps(asdict(settings), ensure_ascii=False, indent=2)
-        stream = tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=self.path.parent, suffix=".tmp", delete=False
-        )
-        temporary = Path(stream.name)
-        try:
-            with stream:
-                stream.write(text)
-            temporary.replace(self.path)
-        except OSError:
-            temporary.unlink(missing_ok=True)
-            raise
+        write_text(self.path, text)

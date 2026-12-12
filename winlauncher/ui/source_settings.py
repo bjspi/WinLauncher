@@ -46,7 +46,7 @@ from winlauncher.ui.plugin_sources import (
     SourceOutcome,
     SourceWatcher,
 )
-from winlauncher.ui.settings import _split_lines
+from winlauncher.ui.settings_widgets import split_lines
 from winlauncher.ui.theme import colors
 from winlauncher.ui.widgets import Card, EntryTiles, Spinner, line_icon, pick_path
 
@@ -158,7 +158,7 @@ class SourceSection(QObject):
         return card
 
     def source_locations(self) -> tuple[str, ...]:
-        return _split_lines(self.locations.toPlainText())
+        return split_lines(self.locations.toPlainText())
 
     def active_plugins(self) -> tuple[str, ...]:
         """The activated folders that still lie in a listed local source."""

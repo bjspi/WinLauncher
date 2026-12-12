@@ -5,28 +5,14 @@ Widgets emit intents and never access the catalog.
 
 from __future__ import annotations
 
-import itertools
 import logging
 import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
-from functools import partial
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import (
-    QEvent,
-    QMimeData,
-    QObject,
-    QPoint,
-    QRect,
-    QRectF,
-    QSize,
-    Qt,
-    QTimer,
-    Signal,
-)
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -43,7 +29,6 @@ from PySide6.QtGui import (
     QShortcut,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
     QFrame,
     QHBoxLayout,
@@ -55,8 +40,6 @@ from PySide6.QtWidgets import (
     QMenu,
     QSizePolicy,
     QStyle,
-    QStyledItemDelegate,
-    QStyleOptionViewItem,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -66,7 +49,6 @@ from winlauncher.calculator import Calculation, calculate
 from winlauncher.catalog.model import ItemKind
 from winlauncher.commands import MenuCommand
 from winlauncher.platform.gesture import ViewKind
-from winlauncher.plugins.api import Chip, ChipTone
 from winlauncher.plugins.host import ItemMenu
 from winlauncher.plugins.search import PluginHit
 from winlauncher.search.commands import CommandHit
@@ -77,9 +59,6 @@ from winlauncher.search.syntax_help import SyntaxTip
 from winlauncher.ui.bar_placement import MIN_WIDTH, BarPlacement
 from winlauncher.ui.commands import command_icon
 from winlauncher.ui.dialogs import blocking_modal, bring_to_front
-from winlauncher.ui.file_transfer import file_mime_data, url_mime_data
-from winlauncher.ui.highlight import matched_positions
-from winlauncher.ui.icons import ResultIcons
 from winlauncher.ui.menus import Menu
 from winlauncher.ui.plugins import PluginIcons
 from winlauncher.ui.preview import (
@@ -90,17 +69,21 @@ from winlauncher.ui.preview import (
     PreviewSubject,
 )
 from winlauncher.ui.query_syntax import QuerySyntax
-from winlauncher.ui.result_rows import (
-    LauncherHit,
-    ResultRow,
-    result_row,
-    shortened_breadcrumbs,
-    wrapped_tooltip,
+from winlauncher.ui.result_list import (
+    EXPLORER_ROWS,
+    LAUNCHER_ROWS,
+    NUMBERED_ROWS,
+    ResultDelegate,
+    ResultList,
+    shortcut_hint,
+    transfer_data,
+    with_result_separators,
 )
+from winlauncher.ui.result_menu import commands_for, show_result_menu
+from winlauncher.ui.result_rows import LauncherHit, ResultRow, result_row
 from winlauncher.ui.theme import app_icon, colors, theme
 from winlauncher.ui.website_icons import WebsiteIcons
-from winlauncher.ui.widgets import line_icon, line_icon_names
-from winlauncher.websites import WebsiteTarget
+from winlauncher.ui.widgets import line_icon
 
 EXPLORER_WIDTH = 396
 SETTINGS_ICON_SIZE = 20  # With its padding as tall as the logo button beside it.
@@ -113,31 +96,7 @@ EXPLORER_BOTTOM_GAP = 56  # Keep Explorer's status bar visible below the bar.
 EXPLORER_RIGHT_GAP = 12  # With the shadow margin, keeps the scrollbar beside the bar visible.
 
 
-@dataclass(frozen=True, slots=True)
-class RowLayout:
-    """How result rows are drawn: two-line launcher rows or one-line Explorer rows."""
-
-    height: int
-    icon: int
-    name_points: int
-    two_lines: bool
-    visible_rows: int
-
-
-LAUNCHER_ROWS = RowLayout(height=52, icon=32, name_points=11, two_lines=True, visible_rows=9)
-EXPLORER_ROWS = RowLayout(height=25, icon=16, name_points=8, two_lines=False, visible_rows=6)
-NUMBERED_ROWS = 9  # Ctrl+1 … Ctrl+9 open these rows.
-SEPARATOR_INSET = 12  # Horizontal inset of the line before subfolder matches.
-SEPARATOR_GAP = 9  # Extra height above that row; the line runs through its middle.
-MISSING_OPACITY = 0.45  # Icon and text of a result whose file no longer exists.
-LOCATION_POINTS = 8  # Font size of the muted location and metadata text.
 HINT_SPACING = 8  # Between the shortcut hint and the kind filter buttons.
-CHIP_POINTS = 7.5  # A plugin item's chips, such as a ticket's status.
-CHIP_PADDING = 7  # Left and right of a chip's text.
-CHIP_SPACING = 4  # Between chips.
-CHIP_GAP = 8  # Between the last chip and the location.
-CHIP_TEXT_WIDTH = 140  # Longer chip texts are elided.
-CHIP_ALPHA = 40  # Of 255: a light tint of the chip's color behind its text.
 # Symbols the bar draws; Segoe UI lacks some, and Windows searches every installed
 # font for a fallback the first time one is measured, which takes 100-300 ms.
 BAR_SYMBOLS = "↵ ↑↓ ✕ ★ · … –"
@@ -183,305 +142,6 @@ class ElidedLabel(QLabel):
         super().setText(
             metrics.elidedText(self._full_text, Qt.TextElideMode.ElideRight, self.width())
         )
-
-
-class ResultList(QListWidget):
-    """The result list; dragging a row hands its file or URL to the drop target.
-
-    Drags copy or link but never move, so dropping a result on the desktop or a
-    folder of the same drive cannot relocate the user's file by accident.
-    """
-
-    def __init__(self):
-        super().__init__()
-        self.setDragEnabled(True)
-        self.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
-
-    def mimeData(self, items) -> QMimeData:  # noqa: N802 - Qt override.
-        return transfer_data(items[0].data(Qt.ItemDataRole.UserRole))
-
-    def startDrag(self, _supported) -> None:  # noqa: N802 - Qt override.
-        super().startDrag(Qt.DropAction.CopyAction | Qt.DropAction.LinkAction)
-
-
-def transfer_data(row: ResultRow, *, cut: bool = False) -> QMimeData:
-    """Copy/drag data: a file, a website's URL or an Explorer tool's command text."""
-    if (hit := row.file_hit) is not None:
-        return file_mime_data([hit.item.path], cut=cut)
-    if isinstance(row.hit, CommandHit | SyntaxTip):
-        data = QMimeData()
-        data.setText(row.target)
-        return data
-    return url_mime_data(row.target)
-
-
-class ResultDelegate(QStyledItemDelegate):
-    """Paints one `ResultRow`: icon, highlighted name, location, shortcut and favorite star."""
-
-    def __init__(
-        self,
-        parent: QListWidget,
-        website_icons: WebsiteIcons,
-        plugin_icons: PluginIcons,
-        command_icons: Callable[[MenuCommand], QIcon],
-    ):
-        super().__init__(parent)
-        self.icons = ResultIcons(self)
-        self.website_icons = website_icons
-        self.plugin_icons = plugin_icons
-        self.command_icons = command_icons
-        for icons in (self.icons, website_icons, plugin_icons):
-            icons.changed.connect(parent.viewport().update)
-        self.terms: tuple[str, ...] = ()
-        self.rows = LAUNCHER_ROWS
-
-    def sizeHint(self, option, index) -> QSize:
-        return QSize(400, self.row_height(index.data(Qt.ItemDataRole.UserRole)))
-
-    def row_height(self, result: ResultRow | None) -> int:
-        separated = result is not None and result.separated
-        return self.rows.height + (SEPARATOR_GAP if separated else 0)
-
-    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
-        result: ResultRow | None = index.data(Qt.ItemDataRole.UserRole)
-        if result is None:
-            super().paint(painter, option, index)
-            return
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        row, size = option.rect, self.rows.icon
-        if result.separated:
-            # The gap stays unhighlighted, so selection never hides the line.
-            line = row.top() + SEPARATOR_GAP // 2
-            painter.setPen(QColor(colors().results_divider))
-            painter.drawLine(
-                row.left() + SEPARATOR_INSET, line, row.right() - SEPARATOR_INSET, line
-            )
-            row = row.adjusted(0, SEPARATOR_GAP, 0, 0)
-        self._paint_background(painter, row, option.state)
-        if result.missing:
-            painter.setOpacity(MISSING_OPACITY)
-        icon = QRect(row.left() + 16, row.center().y() - size // 2, size, size)
-        self._icon(result.hit).paint(painter, icon)
-        shortcut_width = self._paint_shortcut(painter, row, index.row(), result.pinned)
-        left = icon.right() + 14
-        text = QRect(left, row.top(), row.right() - left - shortcut_width - 8, row.height())
-        baseline = text.top() + 41 if self.rows.two_lines else text.center().y() + 6
-        metadata = result.metadata
-        metadata_width = (
-            min(
-                text.width(),
-                QFontMetrics(QFont("Segoe UI", LOCATION_POINTS)).horizontalAdvance(metadata) + 12,
-            )
-            if metadata
-            else 0
-        )
-        metadata_area = text.adjusted(max(0, text.width() - metadata_width + 12), 0, 0, 0)
-        self._paint_folder(painter, metadata_area, metadata, baseline=baseline)
-        location_area = text.adjusted(0, 0, -metadata_width, 0)
-        if self.rows.two_lines:
-            self._paint_name(painter, text, result.name, baseline=text.top() + 23)
-        else:
-            name_end = self._paint_name(painter, location_area, result.name, baseline=baseline)
-            location_area = location_area.adjusted(name_end - text.left() + 12, 0, 0, 0)
-        chips_width = self._paint_chips(painter, location_area, result.chips, baseline=baseline)
-        location_area = location_area.adjusted(chips_width, 0, 0, 0)
-        self._paint_location(painter, location_area, result, baseline=baseline)
-        painter.restore()
-
-    def _icon(self, hit: LauncherHit) -> QIcon:
-        if isinstance(hit, WebsiteTarget):
-            return self.website_icons.icon_for(hit.url)
-        if isinstance(hit, PluginHit):
-            return self.plugin_icons.icon_for(hit)
-        if isinstance(hit, CommandHit):
-            icon = self.command_icons(hit.command)
-            return line_icon("terminal", colors().muted) if icon.isNull() else icon
-        if isinstance(hit, SyntaxTip):
-            return line_icon("help", colors().muted)
-        return self.icons.icon_for(hit.item)
-
-    @staticmethod
-    def _paint_background(painter: QPainter, row: QRect, state: QStyle.StateFlag) -> None:
-        color = _row_color(state)
-        if color is not None:
-            painter.fillRect(row, QColor(color))
-        if state & QStyle.StateFlag.State_HasFocus:
-            painter.fillRect(QRect(row.left(), row.top(), 3, row.height()), QColor(colors().accent))
-
-    def _paint_name(self, painter: QPainter, area: QRect, name: str, *, baseline: int) -> int:
-        """Draw the name with matched characters highlighted; return where it ends."""
-        font = QFont("Segoe UI", self.rows.name_points)
-        painter.setFont(font)
-        metrics = QFontMetrics(font)
-        visible = metrics.elidedText(name, Qt.TextElideMode.ElideRight, area.width())
-        highlighted = matched_positions(name, self.terms) if visible == name else set()
-        x = area.left()
-        for start, end, matched in _runs(visible, highlighted):
-            painter.setPen(QColor(colors().accent if matched else colors().text))
-            segment = visible[start:end]
-            painter.drawText(x, baseline, segment)
-            x += metrics.horizontalAdvance(segment)
-        return x
-
-    def _paint_chips(
-        self, painter: QPainter, area: QRect, chips: tuple[Chip, ...], *, baseline: int
-    ) -> int:
-        """Draw the chips that fit at the left of `area`; return the width they take."""
-        if not chips or area.width() <= 0:
-            return 0
-        font = QFont("Segoe UI")
-        font.setPointSizeF(CHIP_POINTS if self.rows.two_lines else CHIP_POINTS - 0.5)
-        font.setWeight(QFont.Weight.DemiBold)
-        painter.setFont(font)
-        metrics = QFontMetrics(font)
-        padding = 2 if self.rows.two_lines else 1
-        top = baseline - metrics.ascent() - padding
-        height = metrics.height() + 2 * padding
-        x = area.left()
-        for chip in chips:
-            text = metrics.elidedText(chip.text, Qt.TextElideMode.ElideRight, CHIP_TEXT_WIDTH)
-            width = metrics.horizontalAdvance(text) + 2 * CHIP_PADDING
-            if x + width > area.right():
-                break
-            color = QColor(_chip_color(chip.tone))
-            tint = QColor(color)
-            tint.setAlpha(CHIP_ALPHA)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(tint)
-            painter.drawRoundedRect(QRectF(x, top, width, height), height / 2, height / 2)
-            painter.setPen(color)
-            painter.drawText(x + CHIP_PADDING, baseline, text)
-            x += width + CHIP_SPACING
-        return x - area.left() - CHIP_SPACING + CHIP_GAP if x > area.left() else 0
-
-    def _paint_location(
-        self, painter: QPainter, area: QRect, result: ResultRow, *, baseline: int
-    ) -> None:
-        """Breadcrumbs drop whole middle parts first; any text then elides in the middle."""
-        location = result.location
-        if result.location_parts and area.width() > 0:
-            metrics = QFontMetrics(QFont("Segoe UI", LOCATION_POINTS))
-            location = shortened_breadcrumbs(
-                result.location_parts,
-                lambda text: metrics.horizontalAdvance(text) <= area.width(),
-            )
-        self._paint_folder(painter, area, location, baseline=baseline)
-
-    @staticmethod
-    def _paint_folder(painter: QPainter, area: QRect, folder: str, *, baseline: int) -> None:
-        if not folder or area.width() <= 0:
-            return
-        font = QFont("Segoe UI", LOCATION_POINTS)
-        painter.setFont(font)
-        painter.setPen(QColor(colors().faint))
-        text = QFontMetrics(font).elidedText(folder, Qt.TextElideMode.ElideMiddle, area.width())
-        painter.drawText(area.left(), baseline, text)
-
-    def _paint_shortcut(self, painter: QPainter, row: QRect, number: int, pinned: bool) -> int:
-        """Draw `Ctrl+N` and the favorite star at the right; return the width used."""
-        shortcut = f"Ctrl+{number + 1}" if number < NUMBERED_ROWS else ""
-        label = f"★  {shortcut}".strip() if pinned else shortcut
-        if not label:
-            return 0
-        font = QFont("Segoe UI", 10 if self.rows.two_lines else 8)
-        painter.setFont(font)
-        painter.setPen(QColor(colors().hint))
-        width = QFontMetrics(font).horizontalAdvance(label) + 24
-        area = QRect(row.right() - width - 4, row.top(), width, row.height())
-        painter.drawText(area, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, label)
-        return width
-
-
-def _chip_color(tone: ChipTone) -> str:
-    theme_colors = colors()
-    return {
-        ChipTone.NEUTRAL: theme_colors.muted,
-        ChipTone.INFO: theme_colors.accent_strong,
-        ChipTone.SUCCESS: theme_colors.success,
-        ChipTone.WARNING: theme_colors.warning,
-        ChipTone.DANGER: theme_colors.invalid,
-    }[tone]
-
-
-def _row_color(state: QStyle.StateFlag) -> str | None:
-    if state & QStyle.StateFlag.State_Selected:
-        return colors().selected
-    if state & QStyle.StateFlag.State_MouseOver:
-        return colors().hover
-    return None
-
-
-def _runs(text: str, highlighted: set[int]) -> Iterator[tuple[int, int, bool]]:
-    """Split `text` into `(start, end, highlighted)` runs of equal highlighting."""
-    start = 0
-    for index in range(1, len(text) + 1):
-        if index == len(text) or (index in highlighted) != (start in highlighted):
-            yield start, index, start in highlighted
-            start = index
-
-
-def _shortcut_hint(
-    row: ResultRow | None, *, explorer: bool, calculation: bool, dialog: bool = False
-) -> str:
-    """The most useful keys for what Enter would act on now."""
-    if calculation:
-        return "↵ copy result"
-    if row is None:
-        return ""
-    if isinstance(row.hit, CommandHit):
-        return "↵ run here · Ctrl+C copy command"
-    if isinstance(row.hit, SyntaxTip):
-        return "↵ type this filter"
-    if row.file_hit is None:
-        return f"↵ open in {row.opens_in} · Ctrl+C copy {row.target_noun}"
-    if dialog:
-        if row.file_hit.item.kind == ItemKind.FOLDER:
-            return "↵ open in the dialog"
-        return "↵ enter as file name"
-    if explorer:
-        return "↵ open · ↑↓ select in Explorer"
-    if row.file_hit.item.kind == ItemKind.FOLDER and not row.missing:
-        return "↵ open · Tab search inside · Ctrl+↵ show in folder"
-    return "↵ open · Ctrl+↵ show in folder · Ctrl+C copy file · Ctrl+1–9"
-
-
-def _with_result_separators(rows: list[ResultRow]) -> list[ResultRow]:
-    """Separate tools, direct entries and subfolder matches, in either tool order."""
-    for index, (before, row) in enumerate(itertools.pairwise(rows), start=1):
-        before_tool = isinstance(before.hit, CommandHit)
-        row_tool = isinstance(row.hit, CommandHit)
-        if row.file_hit is not None and not row.direct and (before.direct or before_tool):
-            rows[index] = replace(
-                row,
-                starts_subfolders=True,
-                accessible_text=f"In subfolders: {row.accessible_text}",
-            )
-        elif before_tool != row_tool:
-            rows[index] = replace(row, starts_group=True)
-    return rows
-
-
-def _menu_commands(commands: tuple[MenuCommand, ...], kind: ItemKind) -> list[MenuCommand]:
-    """The commands shown for a result of `kind`; applications have none."""
-    if kind == ItemKind.FOLDER:
-        return [command for command in commands if command.folders]
-    if kind == ItemKind.FILE:
-        return [command for command in commands if command.files]
-    return []
-
-
-def _plugin_action_icon(icon: str) -> QIcon:
-    """The icon a plugin gave its menu entry: a line icon by name, or an image file.
-
-    Anything else, such as a relative path or a missing file, is a null icon, so
-    the entry shows its label alone.
-    """
-    if icon in line_icon_names():
-        return line_icon(icon, colors().muted)
-    if icon and Path(icon).is_absolute() and Path(icon).is_file():
-        return QIcon(icon)
-    return QIcon()
 
 
 def _preview_subject(row: ResultRow | None) -> PreviewSubject | None:
@@ -1133,7 +793,7 @@ class LauncherWindow(QWidget):
         if not self._command_uses(modifier):
             return False
         hit = row.file_hit if row is not None else None
-        commands = _menu_commands(self.menu_commands, hit.item.kind) if hit else []
+        commands = commands_for(self.menu_commands, hit.item.kind) if hit else []
         command = next((c for c in commands if c.shortcut == modifier), None)
         if command is None:
             if row is not None:
@@ -1246,11 +906,8 @@ class LauncherWindow(QWidget):
         query every few seconds, and redrawing it each time would flicker.
         """
         previous = self.selected_row() if preserve_selection else None
-        # The same query refreshed, such as after a plugin's refresh: stay where the
-        # user scrolled to; clearing the list would jump back to its top.
-        scrolled = self.results.verticalScrollBar().value() if preserve_selection else 0
         self.delegate.terms = query.terms if query is not None else ()
-        rows = _with_result_separators(
+        rows = with_result_separators(
             [
                 result_row(
                     hit,
@@ -1261,21 +918,14 @@ class LauncherWindow(QWidget):
                 for hit in hits
             ]
         )
-        if preserve_selection and rows and self._shows(rows):
-            return
-        selected_index = 0
         with self._replacing_results():
-            self.results.clear()
-            for index, row in enumerate(rows):
-                item = QListWidgetItem(row.accessible_text)
-                item.setData(Qt.ItemDataRole.UserRole, row)
-                item.setToolTip(wrapped_tooltip(row.tooltip))
-                self.results.addItem(item)
-                if previous is not None and row.identity == previous.identity:
-                    selected_index = index
-            if hits and not self.calculation_selected:
-                self.results.setCurrentRow(selected_index)
-            self.results.verticalScrollBar().setValue(scrolled)
+            if not self.results.update_rows(
+                rows,
+                previous,
+                select=not self.calculation_selected,
+                preserve_scroll=preserve_selection,
+            ):
+                return
         self._follow_in_explorer(direct_only=True)
         # An empty query without history stays a bare search bar.
         self.content_search = None if hits else content_search
@@ -1747,7 +1397,7 @@ class LauncherWindow(QWidget):
         self.open_requested.emit(item.data(Qt.ItemDataRole.UserRole).hit)
 
     def _update_hint(self, *_items) -> None:
-        hint = _shortcut_hint(
+        hint = shortcut_hint(
             None if self.results.isHidden() else self.selected_row(),
             explorer=self.explorer_mode,
             calculation=self.calculation_selected,
@@ -1755,21 +1405,6 @@ class LauncherWindow(QWidget):
         )
         self.hint.setText(hint)
         self.hint.setVisible(bool(hint))
-
-    def _shows(self, rows: list[ResultRow]) -> bool:
-        """Whether the list shows `rows`; only their ranking scores may differ.
-
-        The scores also appear in the tooltips, which then keep the earlier ones.
-        """
-        if self.results.count() != len(rows):
-            return False
-        shown = (
-            self.results.item(index).data(Qt.ItemDataRole.UserRole) for index in range(len(rows))
-        )
-        return all(
-            replace(old, hit=new.hit, tooltip=new.tooltip) == new
-            for old, new in zip(shown, rows, strict=True)
-        )
 
     @contextmanager
     def _replacing_results(self) -> Iterator[None]:
@@ -1890,99 +1525,7 @@ class LauncherWindow(QWidget):
             self.context_menu(self.results.visualItemRect(item).center())
 
     def context_menu(self, point: QPoint) -> None:
-        """Every action is bound to the clicked hit, even if results refresh meanwhile."""
-        item = self.results.itemAt(point)
-        if item is None:
-            return
-        self.results.setCurrentItem(item)
-        row: ResultRow = item.data(Qt.ItemDataRole.UserRole)
-        shift = QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier
-        if shift and (hit := row.file_hit) is not None:
-            # As in Explorer, Shift asks for Windows' full menu with its extended entries.
-            self.shell_menu_requested.emit(hit, True)
-            return
-        menu = Menu(self)
-        if (hit := row.file_hit) is not None:
-            self._add_file_actions(menu, row, hit)
-        elif isinstance(row.hit, PluginHit):
-            self._add_plugin_actions(menu, row, row.hit)
-        elif isinstance(row.hit, SyntaxTip):
-            menu.addAction("Type this filter", lambda: self.open_requested.emit(row.hit))
-            menu.addAction("Copy filter", lambda: self.copy_target(row))
-        elif isinstance(row.hit, CommandHit):
-            menu.addAction("Run here", lambda: self.open_requested.emit(row.hit))
-            menu.addAction("Copy command", lambda: self.copy_target(row))
-            menu.addSeparator()
-            menu.addAction("Settings…", self.settings_requested.emit)
-        else:
-            self._add_website_actions(menu, row)
-        menu.exec(self.results.viewport().mapToGlobal(point))
-        menu.deleteLater()
-
-    def _add_website_actions(self, menu: QMenu, row: ResultRow) -> None:
-        menu.addAction(f"Open in {row.opens_in}", lambda: self.open_requested.emit(row.hit))
-        menu.addAction(f"Copy {row.target_noun}", lambda: self.copy_target(row))
-        menu.addSeparator()
-        menu.addAction("Settings…", self.settings_requested.emit)
-
-    def _add_plugin_actions(self, menu: QMenu, row: ResultRow, hit: PluginHit) -> None:
-        """Open and copy as for websites, the plugin's own entries, and Exclude…."""
-        offered = self.plugin_menu(hit)
-        menu.addAction(f"Open in {row.opens_in}", lambda: self.open_requested.emit(hit))
-        for action in offered.actions:
-            entry = menu.addAction(
-                action.label, partial(self.plugin_action_requested.emit, hit, action)
-            )
-            if not (icon := _plugin_action_icon(action.icon)).isNull():
-                entry.setIcon(icon)
-                menu.setObjectName("withIcons")
-        menu.addAction(f"Copy {row.target_noun}", lambda: self.copy_target(row))
-        menu.addSeparator()
-        if offered.can_exclude:
-            menu.addAction("Exclude…", partial(self.plugin_exclude_requested.emit, hit))
-        menu.addAction("Settings…", self.settings_requested.emit)
-
-    def _add_file_actions(self, menu: QMenu, row: ResultRow, hit: SearchHit) -> None:
-        clipboard = QApplication.clipboard()
-        menu.addAction("Open", lambda: self.open_requested.emit(hit))
-        if hit.item.kind == ItemKind.APP:
-            menu.addAction(
-                "Run as administrator\tCtrl+Shift+Enter",
-                lambda: self.run_as_administrator_requested.emit(hit),
-            )
-        if hit.item.kind == ItemKind.FILE:
-            menu.addAction("Open with…", lambda: self.open_with_requested.emit(hit))
-        menu.addAction("Show in containing folder", lambda: self.reveal_requested.emit(hit))
-        menu.addSeparator()
-        if commands := _menu_commands(self.menu_commands, hit.item.kind):
-            menu.setObjectName("withIcons")
-            for command in commands:
-                keys = f"	{command.shortcut}+Enter" if command.shortcut else ""
-                menu.addAction(
-                    self._command_icon(command),
-                    command.title + keys,
-                    partial(self.command_requested.emit, hit, command),
-                )
-            menu.addSeparator()
-        menu.addAction("Copy\tCtrl+C", lambda: self.copy_selected(row))
-        menu.addAction("Cut\tCtrl+X", lambda: self.copy_selected(row, cut=True))
-        menu.addAction("Copy path\tCtrl+Shift+C", lambda: self.copy_target(row))
-        menu.addAction("Copy file name", lambda: clipboard.setText(hit.item.path.name))
-        menu.addAction(
-            "Copy parent folder path", lambda: clipboard.setText(str(hit.item.path.parent))
-        )
-        menu.addSeparator()
-        favorite_label = "Remove favorite" if hit.item.pinned else "Add to favorites"
-        menu.addAction(favorite_label, lambda: self.favorite_requested.emit(hit))
-        menu.addAction(
-            "Exclude this or a parent folder…",
-            lambda: self.exclude_requested.emit(hit.item.path, hit.item.kind == ItemKind.FOLDER),
-        )
-        menu.addSeparator()
-        menu.addAction(
-            "More options…\tShift+Right-click",
-            lambda: self.shell_menu_requested.emit(hit, False),
-        )
+        show_result_menu(self, point)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)

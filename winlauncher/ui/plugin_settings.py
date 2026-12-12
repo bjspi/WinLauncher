@@ -40,7 +40,7 @@ from winlauncher.ui.messages import (
 from winlauncher.ui.option_editors import option_editor
 from winlauncher.ui.plugin_sources import SourceWatcher
 from winlauncher.ui.plugins import PluginScheduler
-from winlauncher.ui.settings import _note, _split_commas, _with_unit
+from winlauncher.ui.settings_widgets import note_label, split_commas, with_unit
 from winlauncher.ui.source_settings import SourceSection
 from winlauncher.ui.widgets import (
     ButtonRow,
@@ -141,7 +141,7 @@ class PluginCard(Card):
             self.add_row(
                 "Refresh every",
                 "Runs in the background; searches use the last list meanwhile.",
-                _with_unit(self.refresh_minutes, "min"),
+                with_unit(self.refresh_minutes, "min"),
             )
         self.boost = sized_number(NumberField(BOOST_RANGE, config.boost))
         self.boost.setAccessibleName(f"{plugin.label} ranking boost")
@@ -220,9 +220,9 @@ class PluginCard(Card):
         return PluginConfig(
             self.plugin.id,
             enabled=self.enabled.isChecked(),
-            keywords=_split_commas(self.keywords.text()),
+            keywords=split_commas(self.keywords.text()),
             routes={
-                route: _split_commas(field.text()) for route, field in self.route_keywords.items()
+                route: split_commas(field.text()) for route, field in self.route_keywords.items()
             },
             in_search=self.in_search.isChecked(),
             refresh_minutes=self.refresh_minutes.value(),
@@ -381,7 +381,7 @@ class PluginPages(QObject):
             f"plugin over this limit in {SLOW_SEARCHES_IN_A_ROW} searches in a row is left "
             "out of ordinary searches until it lists new items; its keywords still search "
             "it. 0 turns the limit off.",
-            _with_unit(self.time_limit, "ms"),
+            with_unit(self.time_limit, "ms"),
         )
         return shared
 
@@ -391,7 +391,7 @@ class PluginPages(QObject):
         if self.source_section is not None:
             sections.extend(self.source_section.sections)
         if self.host.problems:
-            sections.append(_note("Not loaded: " + " ".join(self.host.problems)))
+            sections.append(note_label("Not loaded: " + " ".join(self.host.problems)))
         sections.append(section_title("All plugins"))
         sections.append(shared)
         if self.source_section is not None:
@@ -415,7 +415,7 @@ class PluginPages(QObject):
             else "No plugin is loaded yet."
         )
         sections.append(
-            _note(
+            note_label(
                 f"{pages} Plugins are loaded once at start, so installing, activating or "
                 "removing one takes effect after a restart. Writing your own is documented in "
                 "docs/plugins.md."

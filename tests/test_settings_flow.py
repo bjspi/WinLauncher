@@ -25,14 +25,15 @@ from winlauncher.catalog.model import CatalogSource, FolderDepth
 from winlauncher.catalog.priority import FolderPriority
 from winlauncher.settings import Settings, settings_from_json
 from winlauncher.ui.controller import LauncherController
-from winlauncher.ui.settings import SettingsDialog, format_advanced_rules
+from winlauncher.ui.ranking_settings import format_advanced_rules
+from winlauncher.ui.settings import SettingsDialog
 from winlauncher.ui.tasks import TaskCategory
 from winlauncher.ui.widgets import NUMBER_FIELD_WIDTH
 
 
 class RuleInputTest(unittest.TestCase):
     def test_invalid_rules_report_the_bad_field_or_line(self):
-        from winlauncher.ui.settings import parse_advanced_rules, parse_folder_priorities
+        from winlauncher.ui.ranking_settings import parse_advanced_rules, parse_folder_priorities
 
         with self.assertRaises(ValueError):
             parse_advanced_rules('{"extension_priority": []}')
@@ -342,7 +343,8 @@ class SettingsFlowTest(LauncherTest):
         dialog = self.settings_dialog(self.controller.settings, save=saved.append)
         dialog.show()
         dialog.show_page("Advanced rules")
-        dialog.rule_json.setPlainText("{")
+        dialog.show_page("Advanced rules")
+        dialog.ranking.rule_json.setPlainText("{")
         dialog.save_timer.timeout.emit()
         self.assertEqual(saved, [])
         self.assertIn("not valid JSON", dialog.save_status.text())
@@ -350,7 +352,7 @@ class SettingsFlowTest(LauncherTest):
             dialog.reject()
         asked.assert_called_once()
         self.assertTrue(dialog.isVisible())  # Kept open to fix the rules.
-        dialog.rule_json.setPlainText(format_advanced_rules(self.controller.settings))
+        dialog.ranking.rule_json.setPlainText(format_advanced_rules(self.controller.settings))
         dialog.save_timer.timeout.emit()
         self.assertEqual(dialog.save_status.text(), "")  # Nothing changed, nothing saved.
         self.assertEqual(saved, [])
@@ -393,7 +395,7 @@ class SettingsFlowTest(LauncherTest):
         dialog.limit.setValue(44)
         dialog.show_page("Ranking")
         self.assertEqual(dialog._built, {0, dialog._row("Ranking")})
-        dialog.rank_projects.setChecked(not settings.rank_code_projects)
+        dialog.ranking.rank_projects.setChecked(not settings.rank_code_projects)
         edited = dialog.read_settings()
         self.assertEqual(
             (edited.max_results, edited.rank_code_projects), (44, not settings.rank_code_projects)
@@ -407,7 +409,7 @@ class SettingsFlowTest(LauncherTest):
         self.assertIn("*.lazy-page", dialog.read_settings().excluded_patterns)
         dialog.show_page("Exclusions")
         self.assertIn("*.lazy-page", dialog.patterns.toPlainText())
-        dialog.rule_json  # noqa: B018 - reading an unbuilt page's field builds the rest.
+        dialog.build_all_pages()
         self.assertEqual(len(dialog._built), dialog.nav.count())
 
     def test_settings_is_a_window_of_its_own_that_keeps_outside_exclusions(self):

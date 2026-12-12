@@ -30,10 +30,10 @@ from winlauncher.ui.exclude_dialog import (
     PatternDialog,
     exclusion_candidates,
 )
+from winlauncher.ui.folder_list import PathList, dropped_folders
 from winlauncher.ui.messages import MessageDialog
 from winlauncher.ui.plugin_dialogs import ChecklistDialog, FormDialog, choose_items, fill_form
 from winlauncher.ui.plugins import Questions
-from winlauncher.ui.settings import PathList, dropped_folders
 from winlauncher.ui.updater import ReleaseUpdater
 from winlauncher.ui.widgets import ToggleSwitch
 
@@ -184,6 +184,15 @@ class PublicationStatusTest(unittest.TestCase):
         check("v1.2.0", True)
         self.assertEqual(updater.latest, Release(1, 2, 0))
         self.assertEqual(notices, [True, True])
+
+    def test_stopping_blocks_delayed_startup_and_publication_checks(self):
+        updater = ReleaseUpdater()
+        updater.root = Path.cwd()
+        updater.stop()
+        with patch.object(updater, "_start_git") as start:
+            updater._check_in_background()
+            updater._confirmed(Release(1, 1, 0), True)
+            start.assert_not_called()
 
     def test_github_answers_map_to_published_or_unknown(self):
         from winlauncher.ui.updater import _published

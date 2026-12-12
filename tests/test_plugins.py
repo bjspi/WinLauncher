@@ -33,8 +33,9 @@ from winlauncher.plugins.api import (
     SetupRequired,
 )
 from winlauncher.plugins.budget import SLOW_SEARCHES_IN_A_ROW
+from winlauncher.plugins.cache import CACHE_FILE
 from winlauncher.plugins.config import PluginConfig, PluginCopy
-from winlauncher.plugins.host import CACHE_FILE, CommandDialogs, ItemMenu, PluginHost
+from winlauncher.plugins.host import CommandDialogs, ItemMenu, PluginHost
 from winlauncher.plugins.registry import Discovery, PluginSource, discover_plugins
 from winlauncher.plugins.search import (
     KeywordTarget,
@@ -56,7 +57,11 @@ class PluginHostTest(unittest.TestCase):
         self.config = PluginConfig("fake", enabled=True, keywords=("fk",), options={"count": 99})
 
     def test_refresh_keeps_items_in_a_cache_that_the_next_start_reads(self):
+        sibling = self.data / "plugin-data" / "fake" / "items.tmp"
+        sibling.parent.mkdir(parents=True, exist_ok=True)
+        sibling.write_text("unrelated")
         state = self.host.refresh("fake", self.config)
+        self.assertEqual(sibling.read_text(), "unrelated")
         self.assertEqual(state.items, (ANNA, BERND, TEAM))
         context = self.plugin.contexts[0]
         self.assertEqual(context.options, {"count": 3})  # Out of bounds: the default.
