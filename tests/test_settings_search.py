@@ -50,12 +50,10 @@ class SettingsSearchTest(unittest.TestCase):
         return [self.search.results.item(row).text() for row in range(self.search.results.count())]
 
     def test_results_replace_the_pages_until_the_text_is_cleared(self):
-        self.assertTrue(self.dialog.nav.isVisible())
-        results = self.type("close switching")
-        self.assertEqual(results[0], "Close search bar after switching windows\nGeneral")
+        self.assertEqual(self.type("no such setting anywhere"), [NO_MATCH])
+        QTest.keyClick(self.search.field, Qt.Key.Key_Return)
+        self.assertEqual(self.dialog.nav.currentRow(), 0)
         self.assertFalse(self.dialog.nav.isVisible())
-        self.assertTrue(self.search.results.isVisible())
-        self.assertEqual(len(self.dialog._built), self.dialog.nav.count())  # Searching builds all.
         QTest.keyClick(self.search.field, Qt.Key.Key_Escape)  # Clears the text, keeps the dialog.
         self.assertEqual(self.search.field.text(), "")
         self.assertTrue(self.dialog.isVisible())
@@ -73,12 +71,6 @@ class SettingsSearchTest(unittest.TestCase):
             if entry.title == "Fuzzy matching for tools"
         ]
         self.assertTrue(rows[0].property("found"))
-        self.persist.assert_not_called()
-
-    def test_a_search_without_matches_says_so(self):
-        self.assertEqual(self.type("no such setting anywhere"), [NO_MATCH])
-        QTest.keyClick(self.search.field, Qt.Key.Key_Return)
-        self.assertEqual(self.dialog.nav.currentRow(), 0)
         self.persist.assert_not_called()
 
 

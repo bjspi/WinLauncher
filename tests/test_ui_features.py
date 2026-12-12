@@ -154,6 +154,47 @@ class FolderFeaturesTest(unittest.TestCase):
             dialog.deleteLater()
 
 
+class PublicationStatusTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_only_new_published_tags_trigger_a_notification(self):
+        updater = ReleaseUpdater()
+        self.addCleanup(updater.stop)
+        updater.root = None
+        updater.current = Release(1, 0, 0)
+        notices, checks = [], []
+        updater.availability_changed.connect(notices.append)
+        updater.checked.connect(checks.append)
+
+        def check(tag, published):
+            updater.ask_published = lambda release, answer: answer(published)
+            updater._checked(0, f"abc123\trefs/tags/{tag}\n")
+
+        check("v0.9.0", True)
+        check("v1.1.0", None)
+        self.assertEqual(checks, [True, False])
+        self.assertFalse(updater.available)
+        check("v1.1.0", True)
+        check("v1.1.0", True)
+        check("v1.2.0", False)
+        self.assertEqual(updater.latest, Release(1, 1, 0))
+        self.assertTrue(updater._unpublished_retry.isActive())
+        check("v1.2.0", True)
+        self.assertEqual(updater.latest, Release(1, 2, 0))
+        self.assertEqual(notices, [True, True])
+
+    def test_github_answers_map_to_published_or_unknown(self):
+        from winlauncher.ui.updater import _published
+
+        for status, expected in ((302, True), (200, True), (404, False), (500, None), (0, None)):
+            with self.subTest(status=status):
+                reply = Mock()
+                reply.attribute.return_value = status or None
+                self.assertIs(_published(reply), expected)
+
+
 @unittest.skipUnless(shutil.which("git"), "git is required")
 class ReleaseUpdaterTest(unittest.TestCase):
     """A real local git remote; nothing leaves this computer."""
@@ -166,16 +207,10 @@ class ReleaseUpdaterTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="winlauncher-git-")
         self.addCleanup(temporary.cleanup)
         base = Path(temporary.name)
-        self.remote, self.checkout, self.author = (
-            base / "remote.git",
-            base / "checkout",
-            base / "author",
-        )
-        self.git(base, "init", "--bare", "-b", "main", str(self.remote))
-        self.git(base, "clone", str(self.remote), str(self.author))
+        self.checkout, self.author = base / "checkout", base / "author"
+        self.git(base, "init", "-b", "main", str(self.author))
         self.commit(self.author, "first")
-        self.git(self.author, "push", "origin", "HEAD:main")
-        self.git(base, "clone", str(self.remote), str(self.checkout))
+        self.git(base, "clone", str(self.author), str(self.checkout))
 
     def git(self, cwd: Path, *arguments: str) -> str:
         identity = ["-c", "user.name=WinLauncher Test", "-c", "user.email=test@example.invalid"]
@@ -214,17 +249,23 @@ class ReleaseUpdaterTest(unittest.TestCase):
     def release(self, text: str, tag: str) -> None:
         self.commit(self.author, text)
         self.git(self.author, "tag", tag)
-        self.git(self.author, "push", "origin", "HEAD:main", tag)
 
     def test_detects_and_applies_a_newer_release(self):
         self.release("second", "v1.1.0")
         self.commit(self.author, "unreleased")
-        self.git(self.author, "push", "origin", "HEAD:main")
         updater = self.updater()
         updater._check_in_background()
         self.assertEqual(updater._check.processEnvironment().value("GCM_INTERACTIVE"), "Never")
         self.wait_for(lambda: updater.available)
         self.assertEqual(updater.latest, Release(1, 1, 0))
+        changes = release_changes(self.checkout, "v1.1.0")
+        self.assertIn("second", changes.partition("\n\n")[0])  # The commit list comes first.
+        self.assertIn("file.txt", changes)
+        self.assertIn("+second", changes)
+        with patch("winlauncher.platform.git.RELEASE_CHANGES_MAX_CHARS", 20):
+            self.assertIn("more characters not shown", release_changes(self.checkout, "v1.1.0"))
+        self.assertIsNone(release_changes(self.checkout, "v9.9.9"))
+
         results = []
         updater.update_finished.connect(lambda *result: results.append(result))
         updater.apply()
@@ -234,52 +275,6 @@ class ReleaseUpdaterTest(unittest.TestCase):
         self.assertFalse(updater.available)
         # The release, not the newer unreleased commit.
         self.assertEqual((self.checkout / "file.txt").read_text(), "second")
-
-    def test_a_found_release_is_fetched_so_its_changes_show_offline(self):
-        self.release("second", "v1.1.0")
-        updater = self.updater()
-        updater.check_now()
-        self.wait_for(lambda: updater.available)
-        changes = release_changes(self.checkout, "v1.1.0")
-        self.assertIn("second", changes.partition("\n\n")[0])  # The commit list comes first.
-        self.assertIn("file.txt", changes)
-        self.assertIn("+second", changes)
-        with patch("winlauncher.platform.git.RELEASE_CHANGES_MAX_CHARS", 20):
-            self.assertIn("more characters not shown", release_changes(self.checkout, "v1.1.0"))
-        self.assertIsNone(release_changes(self.checkout, "v9.9.9"))
-
-    def test_checks_keep_finding_new_releases_after_an_update_is_available(self):
-        self.release("second", "v1.1.0")
-        updater = self.updater()
-        notices, checks = [], []
-        updater.availability_changed.connect(notices.append)
-        updater.checked.connect(checks.append)
-        updater.check_now()
-        self.wait_for(lambda: checks)
-        self.assertEqual(updater.latest, Release(1, 1, 0))
-
-        updater._check_in_background()
-        self.wait_for(lambda: len(checks) == 2)
-        self.assertEqual(notices, [True])  # The same version is announced only once.
-
-        self.release("third", "v1.2.0")
-        updater._check_in_background()
-        self.wait_for(lambda: len(checks) == 3)
-        self.assertEqual(updater.latest, Release(1, 2, 0))
-        self.assertEqual(notices, [True, True])
-        self.assertIn("third", release_changes(self.checkout, "v1.2.0"))
-
-    def test_an_unpublished_newer_tag_keeps_the_known_update_and_retries(self):
-        self.release("second", "v1.1.0")
-        updater = self.updater(published=False)
-        updater.latest = Release(1, 0, 1)
-        checks = []
-        updater.checked.connect(checks.append)
-        updater._check_in_background()
-        self.wait_for(lambda: checks)
-        self.assertEqual(checks, [True])
-        self.assertEqual(updater.latest, Release(1, 0, 1))
-        self.assertTrue(updater._unpublished_retry.isActive())
 
     def test_a_forced_update_stashes_local_changes_that_block_the_normal_one(self):
         self.release("second", "v1.1.0")
@@ -316,7 +311,6 @@ class ReleaseUpdaterTest(unittest.TestCase):
         self.git(self.author, "-c", "user.email=new@example.invalid", "commit", "-m", "first")
         self.commit(self.author, "second")
         self.git(self.author, "tag", "v1.1.0")
-        self.git(self.author, "push", "--force", "origin", "HEAD:main", "v1.1.0")
 
     def apply_update(self) -> tuple[bool, bool, str]:
         updater = self.updater()
@@ -347,54 +341,11 @@ class ReleaseUpdaterTest(unittest.TestCase):
                 self.assertEqual(self.apply_update()[:2], (False, False))
                 self.assertEqual(self.git(self.checkout, "rev-parse", "HEAD"), head)
 
-    def test_unreleased_commits_and_older_tags_are_no_update(self):
-        self.release("old", "v0.9.0")
-        self.commit(self.author, "unreleased")
-        self.git(self.author, "push", "origin", "HEAD:main")
-        updater = self.updater()
-        checks = []
-        updater.checked.connect(checks.append)
-        updater.check_now()
-        self.wait_for(lambda: checks)
-        self.assertEqual(checks, [True])
-        self.assertFalse(updater.available)
-
-    def test_a_tag_counts_only_once_its_release_is_published(self):
-        """The tag starts the release workflow; its engine wheel follows minutes later."""
-        self.release("second", "v1.1.0")
-        for published, reachable in ((False, True), (None, False)):
-            with self.subTest(published=published):
-                updater = self.updater(published)
-                checks = []
-                updater.checked.connect(checks.append)
-                updater.check_now()
-                self.wait_for(lambda checks=checks: checks)
-                self.assertEqual(self.asked, [Release(1, 1, 0)])
-                self.assertEqual(checks, [reachable])
-                self.assertFalse(updater.available)
-                # A missing wheel is asked again soon, not after the usual interval.
-                self.assertEqual(updater._unpublished_retry.isActive(), published is False)
-
-    def test_github_answers_map_to_published_or_unknown(self):
-        from winlauncher.ui.updater import _published
-
-        for status, expected in ((302, True), (200, True), (404, False), (500, None), (0, None)):
-            with self.subTest(status=status):
-                reply = Mock()
-                reply.attribute.return_value = status or None
-                self.assertIs(_published(reply), expected)
-
     def test_checkout_past_the_release_stays_where_it_is(self):
         self.release("second", "v1.1.0")
         self.git(self.checkout, "pull", "--ff-only")
         self.commit(self.checkout, "local work")
-        updater = self.updater()
-        updater.latest = Release(1, 1, 0)
-        results = []
-        updater.update_finished.connect(lambda *result: results.append(result))
-        updater.apply()
-        self.wait_for(lambda: results)
-        self.assertEqual(results[0][:2], (True, False))
+        self.assertEqual(self.apply_update()[:2], (True, False))
         self.assertEqual((self.checkout / "file.txt").read_text(), "local work")
 
 

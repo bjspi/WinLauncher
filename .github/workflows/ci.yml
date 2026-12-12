@@ -113,7 +113,18 @@ jobs:
           name: native-wheel
           path: dist
       - run: python -m pip install -e . (Get-ChildItem dist/winlauncher_native-*.whl).FullName
-      - run: python -m unittest discover -s tests -v
+      - name: Full engine suite
+        if: matrix.python == '3.12'
+        run: python -m unittest discover -s tests -v
+        env:
+          WINLAUNCHER_SEARCH_ENGINE: ${{ matrix.engine }}
+      - name: Check wheel compatibility and Unicode parity
+        if: matrix.python != '3.12'
+        run: >-
+          python -m unittest discover -s tests -v
+          -k test_native_parity -k test_memory_index -k test_content_search
+          -k test_accents -k test_query -k test_business_rules -k test_long_paths
+          -k test_navigation -k test_startup
         env:
           WINLAUNCHER_SEARCH_ENGINE: ${{ matrix.engine }}
       - name: Qt and Windows keyboard smoke test

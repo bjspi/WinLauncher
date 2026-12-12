@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
@@ -22,14 +23,16 @@ class MenuClickGuardTest(unittest.TestCase):
         quits: list[bool] = []
         quit_action = menu.addAction("Quit")
         quit_action.triggered.connect(lambda: quits.append(True))
+        clock = self.enterContext(patch("winlauncher.ui.menus.time"))
+        clock.monotonic.return_value = 10.0
         menu.popup(QPoint(200, 200))
-        QTest.qWaitForWindowExposed(menu)
+        self.app.processEvents()
         center = menu.actionGeometry(quit_action).center()
 
         QTest.mouseClick(menu, Qt.MouseButton.LeftButton, pos=center)
         self.assertFalse(quits)
 
-        QTest.qWait(int(CLICK_GUARD_S * 1000) + 100)
+        clock.monotonic.return_value += CLICK_GUARD_S + 0.1
         QTest.mouseClick(menu, Qt.MouseButton.LeftButton, pos=center)
         self.assertTrue(quits)
 

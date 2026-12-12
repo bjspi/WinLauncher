@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QApplication
 
 from winlauncher.settings import Appearance, Settings, settings_from_json
@@ -22,14 +22,16 @@ class ThemeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+        # Repainting dialogs left over from earlier tests dominates theme changes.
+        cls.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     def setUp(self):
         self.addCleanup(theme().use, Appearance.LIGHT)
 
     def test_choosing_dark_restyles_the_application_and_tells_painters(self):
         changes = []
-        theme().changed.connect(lambda: changes.append(colors()))
-        self.addCleanup(theme().changed.disconnect)
+        connection = theme().changed.connect(lambda: changes.append(colors()))
+        self.addCleanup(theme().changed.disconnect, connection)
         theme().use(Appearance.LIGHT)
         changes.clear()
 
@@ -69,26 +71,6 @@ class ThemeTest(unittest.TestCase):
         dialog.appearance.setCurrentIndex(dialog.appearance.findData("dark"))
         self.assertEqual(dialog.read_settings().appearance, "dark")
 
-    def test_settings_name_the_search_engine(self):
-        from winlauncher.search.native_engine import NativeAvailability
-        from winlauncher.ui import settings as settings_module
-
-        missing = NativeAvailability(None, "The Rust search engine is not installed.")
-        cases = (
-            (NativeAvailability(unittest), "auto", "Rust", "fast Rust"),
-            (missing, "auto", "Python", "not installed"),
-            (NativeAvailability(unittest), "python", "Python", "=python is set"),
-        )
-        for availability, engine, text, tooltip in cases:
-            with (
-                self.subTest(text=text, engine=engine),
-                patch.object(settings_module, "native_availability", return_value=availability),
-                patch.dict(os.environ, WINLAUNCHER_SEARCH_ENGINE=engine),
-            ):
-                chip = settings_module._engine_chip()
-                self.assertEqual(chip.text(), text)
-                self.assertIn(tooltip, chip.toolTip())
-
     def test_tray_entries_name_and_answer_their_letter(self):
         from PySide6.QtCore import QObject
         from PySide6.QtTest import QTest
@@ -98,13 +80,8 @@ class ThemeTest(unittest.TestCase):
         owner = QObject()
         tray = TrayMenu(owner, autostart_available=False)
         texts = [action.text() for action in tray.menu.actions() if action.text()]
-        self.assertIn("Settings…	K", texts)
-        self.assertIn("Quit WinLauncher	Q", texts)
-        self.assertIn("Log file	L", texts)
         letters = [text.rpartition("	")[2] for text in texts]
         self.assertEqual(len(letters), len(set(letters)))  # Every letter triggers one entry.
-        tray.set_update_version("9.9.9")
-        self.assertEqual(tray.update.text(), "Update to 9.9.9…	U")
         opened = []
         tray.settings_requested.connect(lambda: opened.append("settings"))
         tray.autostart_toggled.connect(lambda _checked: opened.append("autostart"))

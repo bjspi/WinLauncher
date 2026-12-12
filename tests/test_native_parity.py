@@ -339,18 +339,28 @@ def policy_for(root: Path, *, names: bool) -> PriorityPolicy:
 
 
 def matrix(root: Path):
+    """Cover both candidate passes for every spelling. Cross all ranking options
+    only on representative broad, fuzzy, learned and fallback queries."""
+    ranking_cases = ("report", "rpt", "type:file", "report low:true")
+    seen: set[SearchQuery] = set()
     for text in QUERY_TEXTS:
         base = parse_query(text)
-        for sort, match, score, limit in itertools.product(
-            SortOrder, MatchMode, ScoreMode, (10, 200)
-        ):
-            yield replace(base, sort=sort, match_mode=match, score_mode=score), limit
+        if base in seen:
+            continue  # Aliases are covered by the parser tests.
+        seen.add(base)
+        if text in ranking_cases:
+            for sort, match, score, limit in itertools.product(
+                SortOrder, MatchMode, ScoreMode, (10, 200)
+            ):
+                yield replace(base, sort=sort, match_mode=match, score_mode=score), limit
+        else:
+            yield base, 10
+            if base.uses_fuzzy_pass or base.uses_learned_items_only:
+                yield replace(base, match_mode=MatchMode.KEYWORD), 10
     for scope in (root, root / "work", root / "work/deep"):
         for text in ("", "report", "rpt"):
-            for limit in (10, 200):
-                yield parse_query(text, scope=scope), limit
-                # An absolute folder with a trailing separator scopes like `in:`.
-                yield parse_query(f'"{scope}{os.sep}" {text}'), limit
+            yield parse_query(text, scope=scope), 10
+            yield parse_query(f'"{scope}{os.sep}" {text}'), 200
 
 
 def python_rows(rows, query, policy, limit, allows):

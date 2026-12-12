@@ -40,6 +40,9 @@ class ReleaseNotesTest(unittest.TestCase):
         self.commit("First feature")
         self.commit("Release 1.0.0: the first one")
         self.git("tag", "-a", "v1.0.0", "-m", "1.0.0")
+        self.assertEqual(
+            self.notes("v1.0.0"), "The first one\n\n## Changes\n\n- **First feature**\n"
+        )
         self.commit("Open files faster\n\n- Read ahead.\n- Cache\n  the icons.")
         self.commit("Fix a typo [skip ci]")
         self.commit("Release 1.0.1: faster opening")
@@ -56,17 +59,11 @@ class ReleaseNotesTest(unittest.TestCase):
             "**Full Changelog**: https://github.com/owner/name/compare/v1.0.0...v1.0.1\n",
         )
 
-    def test_the_first_release_has_every_commit_and_no_compare_link(self):
-        self.commit("Start")
-        self.commit("Release 0.1.0")
-        self.git("tag", "-a", "v0.1.0", "-m", "0.1.0")
-        notes = self.notes("v0.1.0")
-        self.assertEqual(notes, "## Changes\n\n- **Start**\n")
-
-    def test_a_release_commit_with_a_description_keeps_it(self):
-        self.commit("Release 2.0.0: new search\n\nSearch now ranks by use.")
-        self.git("tag", "-a", "v2.0.0", "-m", "2.0.0")
-        self.assertEqual(self.notes("v2.0.0"), "New search\n\nSearch now ranks by use.\n")
+        release = release_notes.Commit("Release 2.0.0: new search", "Search now ranks by use.")
+        self.assertEqual(
+            release_notes.release_notes("v2.0.0", None, [release]),
+            "New search\n\nSearch now ranks by use.\n",
+        )
 
 
 if __name__ == "__main__":

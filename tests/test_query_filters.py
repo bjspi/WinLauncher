@@ -14,6 +14,24 @@ from winlauncher.search.query_parser import (
 
 
 class QueryFiltersTest(unittest.TestCase):
+    def test_empty_quotes_repeated_filters_and_validation_messages(self):
+        self.assertEqual(parse_query('""').terms, ())
+        self.assertTrue(parse_query('"" type:file').uses_learned_items_only)
+        query = parse_query("ext:txt ext:.MD,txt path:a/b path:c")
+        self.assertEqual(query.extensions, ("txt", "md"))
+        self.assertEqual(query.folder_parts, ("a", "b", "c"))
+        self.assertEqual(parse_query(r"C:\Work report").navigation, r"C:\Work report")
+        self.assertEqual(parse_query(r"report C:\Work").terms, ("report", r"c:\work"))
+        for text, expected in (
+            ("match:exact", "match: expects one of keyword, fuzzy"),
+            ("sort:size", "sort: expects one of score, name, modified"),
+            ("score:magic", "score: expects one of match, combined"),
+            ("low:maybe", "low: expects true or false"),
+            ("after:yesterday", "after: expects a date"),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, expected):
+                parse_query(text)
+
     def test_extension_lists_patterns_and_history_are_normalized(self):
         for text, expected in (
             ("ext:doc,docx", ("doc", "docx")),
