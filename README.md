@@ -92,7 +92,7 @@ and replaces it, and your settings and catalog stay. You can
 a `winlauncher` command that starts without a console window:
 
 ```powershell
-pipx install "winlauncher[rust] @ git+https://github.com/bjspi/WinLauncher.git@v0.24.1"
+pipx install "winlauncher[rust] @ git+https://github.com/bjspi/WinLauncher.git@v0.25.0"
 winlauncher --show
 ```
 
@@ -664,7 +664,10 @@ in Rust and `rows` keeps SQLite reads in Python.
 ### Tests and checks
 
 ```powershell
-python tools\check.py                           # standard checks; always cleans Rust debug files
+python tools\check.py --quick                   # core tests, no Rust compilation
+python tools\check.py -k test_explorer_flow     # one area, no Rust compilation
+python tools\check.py                           # all tests once, skip unchanged Rust crates
+python tools\check.py --full                    # release checks with both engines and crates
 python -m unittest discover -s tests -v          # unit, UI and integration tests
 python tools\smoke_test.py --native              # real Qt flow + hook attach/detach
 python tools\benchmark.py --entries 50000        # synthetic search benchmark

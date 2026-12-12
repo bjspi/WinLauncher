@@ -22,16 +22,36 @@ at that page (a page's or a plugin's name, in any case); `--restart` restarts th
 running instance, or starts one if none runs. `--replace` is Restart's own: it only
 waits for the running instance to quit, so typed by hand it waits in vain.
 
-## Local Rust build files
+## Local checks and disk space
 
-Debug builds omit debug symbols and incremental compiler state to keep disk use
-small. Run `python tools/check.py` for the normal local checks (Ruff, both Rust
-crates and both Python search engines). Its `finally` block removes both crates'
-debug builds even after a failed check. After standalone Rust checks, use
-`cargo clean --manifest-path native/Cargo.toml --profile dev` and the same command
-with `loader/Cargo.toml`. Release builds, installed Python extensions and backup
-markers stay in place. The next Rust check recompiles its dependencies.
-Build output is excluded from Git and cloud backup; CI retains its build cache.
+Run the following commands from the repository root. Each mode checks Ruff
+and verifies the prebuilt Windows loader against its sources and binary digest.
+
+| Command | Test scope | Local Rust compilation |
+| --- | --- | --- |
+| `python tools/check.py --quick` | Core search, catalog repairs, calculator, settings transfer, plugin ranking and releases | None |
+| `python tools/check.py -k test_explorer_flow` | Matching unittest names. Repeat `-k` for more patterns. | None |
+| `python tools/check.py` | One complete suite in automatic engine mode | Only crates whose last successful check is missing or stale |
+| `python tools/check.py --full` | Complete suite with Python, then with the installed native extension | Always checks both crates |
+
+Use the quick or targeted mode while editing, the default before committing
+and the full mode for releases or after changing the Rust toolchain.
+Python 3.12 and newer report the five slowest tests per pass. The full suite
+includes Git repositories, process startup, Windows integration and Qt flows.
+The installed Python extension is loaded directly. Cargo tests compile a
+separate test binary and do not install a new extension. After changing Rust
+search code, build and install a matching wheel to exercise it from Python.
+CI always builds the wheel for the current commit.
+
+Each crate has one 64-byte SHA-256 record under `.runtime/`. It covers the
+crate sources, tests, build scripts, resources, manifest and lockfile. A
+failed check invalidates the record. The records do not track compiler,
+environment or system library changes. Debug builds omit debug symbols and
+incremental state. The checker removes both crates' debug builds in a
+`finally` block, including after failure. After standalone Rust checks, use
+`cargo clean --manifest-path native/Cargo.toml --profile dev` and the same
+command with `loader/Cargo.toml`. Release builds, installed extensions,
+backup markers and the shared Cargo registry stay in place.
 
 ## Windows loader
 
