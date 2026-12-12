@@ -134,7 +134,7 @@ class PluginHostTest(unittest.TestCase):
     def test_a_plugin_too_slow_for_ordinary_searches_keeps_its_keyword(self):
         self.host.refresh("fake", self.config)
         clock = iter(float(tick) for tick in range(0, 1000, 1))  # Every reading 1 s later.
-        with patch("winlauncher.plugins.host.time.perf_counter", lambda: next(clock)):
+        with patch("winlauncher.plugins.queries.time.perf_counter", lambda: next(clock)):
             for _ in range(SLOW_SEARCHES_IN_A_ROW - 1):
                 found = self.host.search(query("anna"), (self.config,), 10, time_limit_ms=30)
                 self.assertEqual(found.left_out, ())
