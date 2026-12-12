@@ -197,7 +197,9 @@ class PluginHost:
         )
 
     def forget(self, plugin_id: str) -> None:
-        self._entries[plugin_id].forget()
+        entry = self._entries[plugin_id]
+        with entry.lock:
+            entry.forget()
 
     def search(
         self,

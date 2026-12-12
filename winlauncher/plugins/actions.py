@@ -160,6 +160,7 @@ class PluginActions:
         entry = self.entries[plugin_id]
         with entry.lock:
             message = command.run(entry.context(config, dialogs=dialogs))
-        if command.forgets_items:
-            entry.forget()
+            # Keep refreshes out until both the on-disk and in-memory listings are gone.
+            if command.forgets_items:
+                entry.forget()
         return message

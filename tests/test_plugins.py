@@ -17,6 +17,7 @@ from plugin_support import ANNA, BERND, TEAM, FakePlugin, query
 
 from winlauncher.calculator import Calculation
 from winlauncher.connectivity import InternetState, InternetStatus
+from winlauncher.plugins import cache
 from winlauncher.plugins.api import (
     Answer,
     Chip,
@@ -185,6 +186,21 @@ class PluginHostTest(unittest.TestCase):
             self.assertEqual(len(self.host.refresh("fake", self.config).items), 2)
         self.plugin.items = ["not an item"]
         self.assertIn("not PluginItem", self.host.refresh("fake", self.config).error)
+
+    def test_refresh_cannot_recreate_the_cache_during_sign_out(self):
+        self.host.refresh("fake", self.config)
+        forget = cache.forget
+
+        def refresh_during_cleanup(folder):
+            forget(folder)
+            # Simulate the periodic worker arriving just after the file disappeared.
+            self.host.refresh("fake", self.config)
+
+        command = PluginCommand("Sign out", lambda context: None, forgets_items=True)
+        with patch.object(cache, "forget", refresh_during_cleanup):
+            self.host.run_command("fake", command, self.config, CommandDialogs())
+        self.assertEqual(self.host.state("fake").items, ())
+        self.assertFalse(PluginHost(Discovery([FakePlugin()]), self.data).load_cached())
 
     def test_cancelled_refresh_keeps_the_items(self):
         self.host.refresh("fake", self.config)
