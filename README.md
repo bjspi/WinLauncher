@@ -92,7 +92,7 @@ and replaces it, and your settings and catalog stay. You can
 a `winlauncher` command that starts without a console window:
 
 ```powershell
-pipx install "winlauncher[rust] @ git+https://github.com/bjspi/WinLauncher.git@v0.26.2"
+pipx install "winlauncher[rust] @ git+https://github.com/bjspi/WinLauncher.git@v0.26.3"
 winlauncher --show
 ```
 
@@ -228,12 +228,14 @@ by size, date or file content always read the directory again.
 
 <img src="docs/images/explorer-tools.png" width="440" alt="Windows Terminal, Claude Code and Codex as tools in an Explorer folder search">
 
-Give an entry a **Shortcut** to run it without the menu: with **Alt**, for
-example, <kbd>Alt</kbd>+<kbd>Enter</kbd> runs it on the selected result,
-<kbd>Alt</kbd>+click on the clicked one and <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd>
-on the first. **Alt**, **Shift** and **Alt+Shift** are available, so Claude Code,
-Codex and Windows Terminal can each have one. Ctrl is already taken by the
-built-in keys and Ctrl+Alt is AltGr on many keyboards.
+Give an entry a **Shortcut** to run it without the menu. Choose **Alt**, **Shift**,
+**Alt+Shift**, **Ctrl+Shift** or **Ctrl+Alt**. Hold those keys and press
+<kbd>Enter</kbd> or click a file or folder. For apps, **Ctrl+Shift+Enter**
+still means **Run as administrator**. On many keyboards AltGr also acts as Ctrl+Alt.
+
+With **Alt**, **Shift** or **Alt+Shift**, you can also add Ctrl and press a number
+from 1 to 9. For example, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd> runs the
+**Alt** command on the first result.
 
 ### 📋 Requirements
 
@@ -257,6 +259,7 @@ built-in keys and Ctrl+Alt is AltGr on many keyboards.
 | <kbd>Ctrl</kbd>+<kbd>1</kbd> … <kbd>Ctrl</kbd>+<kbd>9</kbd> | Open the numbered result |
 | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Show the result in its folder |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> | Run the selected app as administrator (also in its context menu) |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Enter</kbd> | Run the assigned command on a file or folder (also with a click) |
 | <kbd>Alt</kbd>+<kbd>Enter</kbd> / <kbd>Alt</kbd>+click / <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | Run your own command whose shortcut is Alt (also Shift or Alt+Shift) |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> | Copy the path |
 | <kbd>Ctrl</kbd>+<kbd>D</kbd> | Toggle favorite |

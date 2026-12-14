@@ -106,7 +106,12 @@ SHORTCUTS = (
             ("Show it in its folder", ("Ctrl", "Enter")),
             ("Run the app as administrator", ("Ctrl", "Shift", "Enter")),
             (
-                "Run a menu command with its shortcut",
+                "Run an assigned file or folder command",
+                ("Ctrl", "Shift", "Enter"),
+                ("Ctrl", "Alt", "Enter"),
+            ),
+            (
+                "Run the command assigned to Alt",
                 ("Alt", "Enter"),
                 ("Ctrl", "Alt", "1…9"),
             ),

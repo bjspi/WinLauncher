@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from winlauncher.commands import SHORTCUT_MODIFIERS, MenuCommand, shortcut_clash
+from winlauncher.commands import NUMBERED_MODIFIERS, SHORTCUT_MODIFIERS, MenuCommand, shortcut_clash
 from winlauncher.platform.shell import alias_target
 from winlauncher.ui.messages import WARNING, ask
 from winlauncher.ui.widgets import FlowLayout, ToggleSwitch, pick_path
@@ -143,9 +143,10 @@ class CommandList(QWidget):
         self.shortcut = QComboBox()
         self.shortcut.addItem("None", "")
         for modifier in SHORTCUT_MODIFIERS:
-            self.shortcut.addItem(
-                f"{modifier}+Enter, {modifier}+click, Ctrl+{modifier}+1–9", modifier
-            )
+            label = f"{modifier}+Enter, {modifier}+click"
+            if modifier in NUMBERED_MODIFIERS:
+                label += f", Ctrl+{modifier}+1–9"
+            self.shortcut.addItem(label, str(modifier))
         # Its long entries would otherwise set the form's width; the open list shows them.
         for combo in (self.show_for, self.shortcut):
             combo.setSizeAdjustPolicy(
@@ -154,8 +155,10 @@ class CommandList(QWidget):
             combo.setMinimumContentsLength(COMBO_MIN_CHARACTERS)
         self.shortcut.setAccessibleName("Shortcut")
         self.shortcut.setToolTip(
-            "Runs the command instead of opening: on the selected result with Enter, "
-            "on a clicked result, or on result 1–9 with Ctrl and its number."
+            "Hold the chosen keys and press Enter or click a file or folder. "
+            "For shortcuts without Ctrl, add Ctrl and press 1–9 to choose a result by number. "
+            "Ctrl+Shift+Enter still runs apps as administrator. "
+            "On many keyboards AltGr also acts as Ctrl+Alt."
         )
         self.shortcut.currentIndexChanged.connect(self._edited)
         self.form = QWidget()

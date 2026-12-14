@@ -234,6 +234,7 @@ class LauncherController(QObject):
         window.query_changed.connect(self.search.text_changed)
         window.query_changed.connect(self.plugin_answers.text_changed)
         window.open_requested.connect(self.search.request_open)
+        window.ctrl_shortcut_requested.connect(self.search.request_ctrl_shortcut)
         window.run_as_administrator_requested.connect(self.search.request_run_as_administrator)
         window.plugin_exclude_requested.connect(self.exclude_plugin_item)
         window.plugin_menu = self.plugins.item_menu

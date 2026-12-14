@@ -20,6 +20,7 @@ from ui_support import DeferredTasks, LauncherTest
 from winlauncher.calculator import Calculation
 from winlauncher.catalog import long_paths
 from winlauncher.catalog.model import CatalogItem, FolderDepth, ItemKind
+from winlauncher.commands import MenuCommand
 from winlauncher.platform.changes import FileChange, FolderChange, WatchFailed, WatchRestored
 from winlauncher.platform.gesture import InputUnavailable, ShowRequested
 from winlauncher.search.query_parser import parse_query
@@ -148,25 +149,62 @@ class SearchFlowTest(LauncherTest):
 
         patch.object(self.controller.search.service, "search", side_effect=search).start()
         elevate = patch.object(self.controller.actions, "run_as_administrator").start()
+        keys = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+        self.window.set_menu_commands(
+            (MenuCommand("View", "view", files=True, shortcut="Ctrl+Shift"),)
+        )
         self.window.show()
+        self.window.activateWindow()
+        self.app.processEvents()
         self.window.query.setText("cmd")
         self.controller.search.run()
         self.tasks.finish(TaskCategory.SEARCH)
         self.window.query.setText("regedit")
         # The old app is still selected, but Ctrl+Shift+Enter means the typed query.
-        self.window.run_selected_as_administrator()
+        QTest.keyClick(self.window.query, Qt.Key.Key_Return, keys)
         self.tasks.finish(TaskCategory.SEARCH)
         self.tasks.finish(TaskCategory.ACTION)
         elevate.assert_called_once_with(new_app.path)
         self.window.show()
+        self.window.set_menu_commands(())
         self.window.query.setText("notes")
         self.controller.search.run()
         self.tasks.finish(TaskCategory.SEARCH)
         actions = self.tasks.count(TaskCategory.ACTION)
-        self.window.run_selected_as_administrator()
+        QTest.keyClick(self.window.query, Qt.Key.Key_Return, keys)
         # A document cannot run as administrator.
         self.assertEqual(self.tasks.count(TaskCategory.ACTION), actions)
         elevate.assert_called_once()
+
+    def test_ctrl_shortcuts_wait_for_the_file_or_folder_of_the_typed_query(self):
+        ctrl = Qt.KeyboardModifier.ControlModifier
+        folder = CatalogItem(self.root / "Projects", ItemKind.FOLDER)
+        document = CatalogItem(self.root / "notes.txt", ItemKind.FILE)
+        terminal = MenuCommand("Terminal", "wt", shortcut="Ctrl+Shift")
+        viewer = MenuCommand("View", "view", folders=False, files=True, shortcut="Ctrl+Alt")
+        self.window.set_menu_commands((terminal, viewer))
+        search = patch.object(self.controller.search.service, "search").start()
+        run = patch.object(self.controller.actions, "run_command").start()
+        elevate = patch.object(self.controller.actions, "run_as_administrator").start()
+        for item, command, modifier, key in (
+            (folder, terminal, Qt.KeyboardModifier.ShiftModifier, Qt.Key.Key_Enter),
+            (document, viewer, Qt.KeyboardModifier.AltModifier, Qt.Key.Key_Return),
+        ):
+            self.window.show()
+            self.window.activateWindow()
+            self.app.processEvents()
+            old = CatalogItem(self.root / "old.exe", ItemKind.APP)
+            self.window.set_results([SearchHit(old, 100, "Fixture")], 1)
+            self.window.query.setText(item.path.name)
+            search.return_value = [SearchHit(item, 100, "Fixture")]
+            QTest.keyClick(self.window.query, key, ctrl | modifier)
+            self.assertIsNotNone(self.controller.search.pending)
+            self.tasks.finish(TaskCategory.SEARCH)
+            self.tasks.finish(TaskCategory.ACTION)
+            run.assert_called_once_with(command, item.path)
+            run.reset_mock()
+        elevate.assert_not_called()
+        self.launch.assert_not_called()
 
     def test_website_enter_waits_for_current_query_and_keeps_local_results(self):
         site = WebsiteShortcut("az", "Amazon", "https://www.amazon.de/s?k=%s")

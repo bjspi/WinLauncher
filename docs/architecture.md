@@ -83,6 +83,7 @@ flowchart TD
 | `ui/controller.py` | Application startup and shutdown, service wiring, settings and exclusion dialogs |
 | `ui/platform_events.py` | Keyboard and filesystem event queues, listener lifetimes and repair requests |
 | `ui/index_status.py` | Scan progress, catalog counts, index warm-up and the status dialog |
+| `ui/search_session.py` | Search timing, cancellation and pending actions. Resolves Ctrl+Shift+Enter against the current query before choosing an app launch or a menu command |
 | `ui/result_actions.py` | Result launches, Explorer selection, previews, favorites and history |
 | `ui/window.py`, `ui/bar_widgets.py` | Launcher layout, query state, kind filters and calculator row |
 | `ui/bar_input.py` | Keyboard shortcuts, clicks, folder navigation and Explorer selection signals |

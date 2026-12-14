@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 
 # Replaced in one pass, so a path that contains `{name}` is never substituted again.
@@ -13,10 +14,17 @@ _PLACEHOLDER = re.compile(r"\{(path|folder|name)\}")
 _ENVIRONMENT_VARIABLE = re.compile(r"%([^%\s]+)%")
 # Line breaks, tabs and other C0 controls: a command line, icon path or keyword never has them.
 _CONTROL_CHARACTER = re.compile(r"[\x00-\x1f]")
-# Modifiers that run a command instead of opening: with Enter, a click or Ctrl+1–9.
-# Ctrl is taken (Ctrl+Enter shows the folder, Ctrl+1–9 open), Ctrl+Alt is AltGr
-# on many layouts and Windows keeps Win for itself, so these are the free ones.
-SHORTCUT_MODIFIERS = ("Alt", "Shift", "Alt+Shift")
+
+
+class CtrlShortcut(StrEnum):
+    """Command modifiers for Enter and clicks. Ctrl+digit already selects a row."""
+
+    CTRL_SHIFT = "Ctrl+Shift"
+    CTRL_ALT = "Ctrl+Alt"
+
+
+NUMBERED_MODIFIERS = ("Alt", "Shift", "Alt+Shift")
+SHORTCUT_MODIFIERS = (*NUMBERED_MODIFIERS, *CtrlShortcut)
 
 
 @dataclass(frozen=True, slots=True)

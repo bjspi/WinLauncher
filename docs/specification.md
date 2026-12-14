@@ -760,8 +760,8 @@ An application's menu has **Run as administrator** below Open, also
 Ctrl+Shift+Enter as in the Start menu: the shell's `runas` verb starts the program,
 shortcut or console (such as `services.msc`) after Windows' consent prompt.
 Declining the prompt is no error; an elevated start counts as a launch. Like
-Enter, the key refers to the typed query: if its results are not shown yet, it
-waits for them, and it does nothing on a row that is no application.
+Enter, the key waits for the typed query's results. On a folder or file it can
+run an assigned menu command instead, with ordinary privileges.
 
 A plugin item's menu has Open in its program, the plugin's own entries
 (`Plugin.actions(item)`, asked on the GUI thread when the menu opens; entries that
@@ -799,12 +799,16 @@ the selected command below it, for variants such as Claude Code and Codex.
 **Remove selected** asks for confirmation first. The menu shows the commands in
 the list's order; dragging one in the list moves it.
 
-A command may have a shortcut modifier: Alt, Shift or Alt+Shift (stored as
-`"shortcut"`, empty for none). Modifier+Enter runs it on the selected result,
+A command may use Alt, Shift, Alt+Shift, Ctrl+Shift or Ctrl+Alt (stored as
+`"shortcut"`, empty for none). Modifier+Enter runs it on the selected result and
 modifier+click on the clicked result (the second click of a double-click does
-nothing more) and Ctrl+modifier+1…9 on that numbered result, instead of opening
-it. Only these modifiers are offered: Ctrl+Enter and Ctrl+1…9 are taken, Ctrl+Alt
-is AltGr on many layouts and Windows reserves Win. The digit is read from the
+nothing more). Ctrl+Shift+Enter and Ctrl+Alt+Enter wait for the typed query's
+results. Ctrl+Shift+Enter always runs an application as administrator. On many
+layouts AltGr can also produce Ctrl+Alt.
+
+Only Alt, Shift and Alt+Shift have numbered shortcuts. Ctrl+modifier+1…9 runs
+the command on that row, so Ctrl+Alt+1 still runs the Alt command even when
+another command uses Ctrl+Alt. The digit is read from the
 virtual key, so Ctrl+Shift+1 (typed `!`) and Ctrl+Alt+2 (AltGr: `²`) still name
 results 1 and 2. A modifier no command uses keeps its old meaning. If commands use
 it but none for this result's kind (a file, an app, a website), the bar says so

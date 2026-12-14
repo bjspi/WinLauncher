@@ -242,6 +242,36 @@ class WindowActionTest(LauncherTest):
         self.assertFalse(self.window.interaction.run_shortcut(self.window.selected_row(), "Shift"))
         self.assertEqual(self.menu_titles()["Claude"].text(), "Claude\tAlt+Enter")
 
+    def test_ctrl_clicks_and_enter_leave_numbered_shortcuts_to_alt_and_shift(self):
+        hit = self.show_file_result()
+        ran = []
+        self.window.command_requested.disconnect()
+        self.window.command_requested.connect(lambda hit, command: ran.append((hit, command)))
+        self.window.activateWindow()
+        self.app.processEvents()
+        ctrl = Qt.KeyboardModifier.ControlModifier
+        item = self.window.results.item(0)
+        point = self.window.results.visualItemRect(item).center()
+        for name, key in (
+            ("Alt", Qt.KeyboardModifier.AltModifier),
+            ("Shift", Qt.KeyboardModifier.ShiftModifier),
+        ):
+            numbered = MenuCommand("Numbered", "tool", files=True, shortcut=name)
+            direct = MenuCommand("Direct", "viewer", files=True, shortcut=f"Ctrl+{name}")
+            self.window.set_menu_commands((numbered, direct))
+            self.assertEqual(self.menu_titles()["Direct"].text(), f"Direct\tCtrl+{name}+Enter")
+            keys = ctrl | key
+            QTest.keyClick(self.window.query, Qt.Key.Key_Return, keys)
+            QTest.keyClick(
+                self.window.query, Qt.Key.Key_Enter, keys | Qt.KeyboardModifier.KeypadModifier
+            )
+            QTest.keyClick(self.window.query, Qt.Key.Key_1, keys)
+            QTest.mouseClick(self.window.results.viewport(), Qt.MouseButton.LeftButton, keys, point)
+            # A mouse release leaves the simulated modifiers held for the next menu.
+            QTest.keyRelease(self.window.query, Qt.Key.Key_Control)
+            self.assertEqual(ran, [(hit, direct), (hit, direct), (hit, numbered), (hit, direct)])
+            ran.clear()
+
     def test_context_actions_keep_clicked_item_during_async_refresh(self):
         first = SearchHit(CatalogItem(self.root / "first.txt", ItemKind.FILE), 100, "Fixture")
         second = SearchHit(CatalogItem(self.root / "second.txt", ItemKind.FILE), 99, "Fixture")

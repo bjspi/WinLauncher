@@ -331,7 +331,7 @@ class MenuCommandUiTest(unittest.TestCase):
         self.assertIn("Command 1", warning.call_args.args[2])
         dialog.deleteLater()
 
-    def test_shortcuts_are_chosen_from_the_free_modifiers_and_never_shared(self):
+    def test_shortcuts_are_chosen_from_the_allowed_modifiers_and_never_shared(self):
         with self.assertRaises(ValueError):
             MenuCommand("Claude", "claude", shortcut="Ctrl")
         claude = MenuCommand("Claude", "claude", shortcut="Alt")
@@ -357,6 +357,10 @@ class MenuCommandUiTest(unittest.TestCase):
         self.assertEqual(
             dialog.read_settings().menu_commands, (claude, replace(TERMINAL, shortcut="Shift"))
         )
+        for modifier in ("Ctrl+Shift", "Ctrl+Alt"):
+            editor.shortcut.setCurrentIndex(editor.shortcut.findData(modifier))
+            self.assertEqual(editor.shortcut.currentText(), f"{modifier}+Enter, {modifier}+click")
+            self.assertEqual(dialog.read_settings().menu_commands[1].shortcut, modifier)
         dialog.deleteLater()
 
     def test_duplicate_copies_the_selected_entry_below_it(self):

@@ -1,8 +1,8 @@
 """Debounced, cancellable launcher searches and the "Enter opens" contract.
 
 Enter must open a result of the query the user currently sees typed. If that
-query's results are not displayed yet, opening waits for them; so does running an
-app as administrator.
+query's results are not displayed yet, opening, running an app as administrator
+and the Ctrl shortcuts for menu commands wait for them.
 
 A live plugin's keyword (`Plugin.live_search`) hands the text to the plugin's own
 search: after a longer pause in typing, on workers of their own, cancelled when
@@ -26,6 +26,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from winlauncher.catalog import long_paths, storage
 from winlauncher.catalog.model import ItemKind
+from winlauncher.commands import CtrlShortcut
 from winlauncher.platform.gesture import ViewKind
 from winlauncher.plugins.api import Plugin, PluginError
 from winlauncher.plugins.host import PluginHost, PluginSearch
@@ -102,7 +103,7 @@ class SearchSession(QObject):
         self.running: threading.Event | None = None  # Cancel flag of the search in flight.
         self.displayed_query: LauncherQuery | None = None
         self.displayed_command_folder: Path | None = None
-        self.pending: PendingAction | None = None
+        self.pending: PendingAction | CtrlShortcut | None = None
         # Kept ready while the bar is hidden, so it opens with its list at once.
         self.start_list: StartList | None = None
         self.prefetching: threading.Event | None = None  # Cancel flag of the prefetch.
@@ -309,37 +310,37 @@ class SearchSession(QObject):
         return self.start_list if query == self.start_list.query else None
 
     def request_open(self, hit: LauncherHit | None) -> None:
-        try:
-            query = self.current_query()
-        except ValueError:
-            return
-        if self._must_wait_for_results(hit, query):
-            self.pending = PendingAction.OPEN
-            self.run()
-            return
-        if hit is not None:
-            files = _file_query(query)
-            self.open_requested.emit(hit, files.history_key if files else "")
+        self._request_action(hit, PendingAction.OPEN)
 
     def request_run_as_administrator(self, hit: LauncherHit | None) -> None:
-        """Run the selected app elevated, once the typed query's results are shown."""
+        self._request_action(hit, PendingAction.RUN_AS_ADMINISTRATOR)
+
+    def request_ctrl_shortcut(self, modifier: CtrlShortcut) -> None:
+        self._request_action(self.window.selected_hit(), modifier)
+
+    def _request_action(
+        self, hit: LauncherHit | None, action: PendingAction | CtrlShortcut
+    ) -> None:
+        """Wait for the typed query before deciding which action fits the result."""
         try:
             query = self.current_query()
         except ValueError:
             return
-        if self._must_wait_for_results(hit, query):
-            self.pending = PendingAction.RUN_AS_ADMINISTRATOR
+        if not self._is_displayed(query) or (hit is None and self.running is not None):
+            self.pending = action
             self.run()
             return
-        if isinstance(hit, SearchHit) and hit.item.kind == ItemKind.APP:
+        if hit is None:
+            return
+        if action is PendingAction.OPEN:
+            files = _file_query(query)
+            self.open_requested.emit(hit, files.history_key if files else "")
+            return
+        app = isinstance(hit, SearchHit) and hit.item.kind == ItemKind.APP
+        if app and action in (PendingAction.RUN_AS_ADMINISTRATOR, CtrlShortcut.CTRL_SHIFT):
             self.run_as_administrator_requested.emit(hit)
-
-    def _must_wait_for_results(self, hit: LauncherHit | None, query: LauncherQuery) -> bool:
-        """Enter and Ctrl+Shift+Enter refer to the typed query, whose results may not
-        be displayed yet."""
-        if not self._is_displayed(query):
-            return True
-        return hit is None and self.running is not None
+        elif isinstance(action, CtrlShortcut) and not self.window.calculation_row.selected:
+            self.window.interaction.run_shortcut(self.window.selected_row(), action)
 
     def window_hidden(self) -> None:
         self.pending = None
@@ -474,10 +475,8 @@ class SearchSession(QObject):
             return
         self._show(query, result)
         pending, self.pending = self.pending, None
-        if pending is PendingAction.OPEN:
-            self.request_open(self.window.selected_hit())
-        elif pending is PendingAction.RUN_AS_ADMINISTRATOR:
-            self.request_run_as_administrator(self.window.selected_hit())
+        if pending is not None:
+            self._request_action(self.window.selected_hit(), pending)
 
     def _show(self, query: LauncherQuery, result: SearchResults) -> None:
         same_query = (

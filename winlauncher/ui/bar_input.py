@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -13,6 +14,7 @@ from PySide6.QtGui import QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QListWidgetItem
 
 from winlauncher.catalog.model import ItemKind
+from winlauncher.commands import CtrlShortcut
 from winlauncher.ui.result_list import NUMBERED_ROWS
 from winlauncher.ui.result_menu import commands_for
 from winlauncher.ui.result_rows import ResultRow
@@ -24,16 +26,21 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _shortcut_modifier(modifiers: Qt.KeyboardModifier, *, ctrl: bool = False) -> str | None:
+def _shortcut_modifier(modifiers: Qt.KeyboardModifier, *, numbered: bool = False) -> str | None:
     """The command shortcut `modifiers` stand for, such as "Alt"; None for others.
 
-    `ctrl` says whether Ctrl must be held, as with Ctrl+Alt+1. Each bit is tested
-    on its own: in PySide6, `m & ~ControlModifier` also clears Alt.
+    For a numbered result Ctrl belongs to the digit, so Ctrl+Alt+1 runs Alt.
+    Test each bit on its own: in PySide6, `m & ~ControlModifier` also clears Alt.
     """
     keys = Qt.KeyboardModifier
-    if bool(modifiers & keys.ControlModifier) != ctrl or modifiers & keys.MetaModifier:
+    ctrl = bool(modifiers & keys.ControlModifier)
+    if modifiers & keys.MetaModifier or (numbered and not ctrl):
         return None
     alt, shift = bool(modifiers & keys.AltModifier), bool(modifiers & keys.ShiftModifier)
+    if ctrl and not numbered:
+        if alt == shift:
+            return None
+        return CtrlShortcut.CTRL_ALT if alt else CtrlShortcut.CTRL_SHIFT
     return {(True, False): "Alt", (False, True): "Shift", (True, True): "Alt+Shift"}.get(
         (alt, shift)
     )
@@ -76,8 +83,6 @@ class BarInput(QObject):
             ("Ctrl+L", self.bar.focus_query),
             ("Ctrl+Return", self.bar.reveal_selected),
             ("Ctrl+Enter", self.bar.reveal_selected),  # Keypad Enter.
-            ("Ctrl+Shift+Return", self.bar.run_selected_as_administrator),
-            ("Ctrl+Shift+Enter", self.bar.run_selected_as_administrator),
             ("Ctrl+Shift+C", self.bar.copy_target),
             ("Ctrl+D", self.bar.favorite_selected),
             ("Ctrl+P", self.bar.pin_button.toggle),
@@ -87,6 +92,10 @@ class BarInput(QObject):
             ("Shift+F10", self.bar.keyboard_context_menu),
         ):
             QShortcut(QKeySequence(sequence), self.bar).activated.connect(action)
+        for modifier in CtrlShortcut:
+            for key in ("Return", "Enter"):
+                shortcut = QShortcut(QKeySequence(f"{modifier}+{key}"), self.bar)
+                shortcut.activated.connect(partial(self._ctrl_enter, modifier))
         for row in range(NUMBERED_ROWS):
             shortcut = QShortcut(QKeySequence(f"Ctrl+{row + 1}"), self.bar)
             shortcut.activated.connect(lambda row=row: self.bar.open_row(row))
@@ -187,15 +196,23 @@ class BarInput(QObject):
             )
         return True
 
+    def _ctrl_enter(self, modifier: CtrlShortcut) -> None:
+        """Resolve the action only after the typed query's results arrive."""
+        if modifier is CtrlShortcut.CTRL_SHIFT or self._command_uses(modifier):
+            self.bar.ctrl_shortcut_requested.emit(modifier)
+
     def _command_key(self, event: QKeyEvent) -> bool:
         """Modifier+Enter or Ctrl+Modifier+1–9: run the command with that shortcut."""
         if self.bar.calculation_row.selected:
             return False
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             modifier = _shortcut_modifier(event.modifiers())
+            if isinstance(modifier, CtrlShortcut):
+                self._ctrl_enter(modifier)
+                return True
             return modifier is not None and self.run_shortcut(self.bar.selected_row(), modifier)
         number = _row_number(event)
-        modifier = _shortcut_modifier(event.modifiers(), ctrl=True)
+        modifier = _shortcut_modifier(event.modifiers(), numbered=True)
         if (
             number is None
             or modifier is None
