@@ -97,6 +97,16 @@ class PriorityPolicy:
             self.extensions.setdefault(normalize_extension(rule.extension), []).append(rule)
         self.attributes = attributes
         self.empty = not (folders or names or extensions or attributes)
+        self._can_ignore = any(
+            rule.search_priority == SearchPriority.IGNORED
+            for rule in (*folders, *names, *extensions, *attributes)
+        )
+
+    def ignores(self, item: PriorityInput) -> bool:
+        """Indexing needs no ranking work when no rule can exclude an item."""
+        return self._can_ignore and any(
+            rule.search_priority == SearchPriority.IGNORED for rule in self._matching_rules(item)
+        )
 
     def evaluate(self, item: PriorityInput) -> PriorityDecision:
         if self.empty:

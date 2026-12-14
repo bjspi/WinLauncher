@@ -201,6 +201,13 @@ Python memory for this corpus; cache preparation runs on a background worker.
   `uptime` tells a slow WinLauncher from Windows starting it late after a boot.
 - `Plugins found: ... entry_points_ms=900 total_ms=1400` and `Plugin file imported:
   ... elapsed_ms=120` split the `plugins` phase.
+- The initial full scan runs in the background and can outlast `first_idle`.
+  Each full scan logs `Full scan preparation` with separate times for Store apps,
+  Windows tools and the registry. Each `Full scan root` line gives the root path,
+  entries visited and skipped, and wall time including batches written during
+  that walk. The `Full scan` summary reports `scan_ms` through catalog publication
+  and `total_ms` for the whole worker job, including preparation and the final
+  catalog count. File and subtree repairs omit these timing lines.
 - `The previous run ended without a clean exit; native faults it recorded...` (error)
   carries the `faulthandler` stacks of a crash. Without it, a log ending in mid-work
   usually means Windows shut down: the application then writes no `WinLauncher stopping`.

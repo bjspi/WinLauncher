@@ -60,7 +60,7 @@ class IndexStatus(QObject):
             self.status.set_activity("Refreshing local catalog…")
 
     def _index_progress(self, count: int) -> None:
-        self.status.set_activity(f"Refreshing catalog… {count:,} entries scanned")
+        self.status.set_activity(f"Refreshing catalog… {count:,} entries checked")
 
     def _index_completed(self, report: ScanReport) -> None:
         self._update_catalog_count()
@@ -104,7 +104,7 @@ class IndexStatus(QObject):
             dialog.add_facts(
                 [
                     ("Catalog entries", f"{self.indexing.catalog_count:,}"),
-                    ("Scanned in the last run", f"{report.entries:,}"),
+                    ("Indexed in the last run", f"{report.entries:,}"),
                     ("Excluded or skipped", f"{report.skipped:,}"),
                     ("Errors", f"{len(report.errors):,}"),
                 ]

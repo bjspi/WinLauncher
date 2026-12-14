@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sqlite3
 import stat
 import threading
 import time
@@ -35,7 +36,7 @@ from winlauncher.catalog.model import (
     is_within,
     path_key,
 )
-from winlauncher.catalog.priority import PriorityPolicy, SearchPriority
+from winlauncher.catalog.priority import PriorityPolicy
 from winlauncher.catalog.sources import catalog_sources, owning_source
 from winlauncher.catalog.store import CatalogStore
 from winlauncher.settings import Settings
@@ -44,6 +45,7 @@ APP_SUFFIXES = frozenset({".exe", ".lnk", ".url", ".appref-ms"})
 IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003  # Junctions.
 IO_REPARSE_TAG_SYMLINK = 0xA000000C
 SCAN_BATCH_SIZE = 500
+PROGRESS_INTERVAL_SECONDS = 0.2
 # An Explorer folder outside every search folder, such as C:\\ or a large share, is
 # scanned for matches in its subfolders up to this many entries, then left as it is.
 OUTSIDE_SCOPE_ENTRY_LIMIT = 20_000
@@ -92,12 +94,13 @@ class _EntryRules:
         self.exclusions = settings.exclusions(raise_marker_errors=True)
         self.priorities: PriorityPolicy = settings.priorities()
 
-    def entry_item(
-        self, path: Path, info: os.stat_result, directory: bool, *, application: bool = False
-    ) -> CatalogItem | None:
+    def entry_item(self, path: Path, info: os.stat_result, directory: bool) -> CatalogItem | None:
+        """The caller has checked file patterns and the parent folder already."""
         if _is_link_or_offline(info, directory):
             return None
-        if not self.exclusions.allows(path, directory=directory, application=application):
+        if directory and not self.exclusions.allows(path, directory=True):
+            return None
+        if not directory and self.exclusions.excludes_path(path):
             return None
         return self._unless_ignored(catalog_item(path, info, classify_kind(path, directory)))
 
@@ -144,7 +147,7 @@ class _EntryRules:
         return self._unless_ignored(catalog_item(folder, info, ItemKind.FOLDER)) is not None
 
     def _unless_ignored(self, item: CatalogItem) -> CatalogItem | None:
-        if self.priorities.evaluate(item).search == SearchPriority.IGNORED:
+        if self.priorities.ignores(item):
             return None
         return item
 
@@ -152,8 +155,8 @@ class _EntryRules:
 class _StagedRows:
     """Batches accepted items into one snapshot connection."""
 
-    def __init__(self, store: CatalogStore, connection, progress: ProgressCallback | None):
-        self.store, self.connection, self.progress = store, connection, progress
+    def __init__(self, store: CatalogStore, connection: sqlite3.Connection):
+        self.store, self.connection = store, connection
         self.count = 0
         self._batch: list[tuple[CatalogItem, str]] = []
         self._marks: dict[str, int] = {}  # Bits for rows staged in earlier batches.
@@ -164,8 +167,6 @@ class _StagedRows:
         if len(self._batch) < SCAN_BATCH_SIZE:
             return
         self.flush()
-        if self.progress:
-            self.progress(self.count)
 
     def flush(self) -> None:
         self.store.stage(self.connection, self._batch)
@@ -196,7 +197,7 @@ class _ScanOutcome:
     """What a scan skipped, what failed, and which previous rows must survive."""
 
     def __init__(self):
-        self.started = time.monotonic()
+        self.started = time.perf_counter()
         self.skipped = 0
         self.errors: list[str] = []
         self.retained_paths: set[Path] = set()
@@ -217,7 +218,7 @@ class _ScanOutcome:
         self.failure(root, "Search root unavailable", error)
 
     def report(self, entries: int, *, cancelled: bool) -> ScanReport:
-        elapsed = time.monotonic() - self.started
+        elapsed = time.perf_counter() - self.started
         return ScanReport(entries, self.skipped, tuple(self.errors), elapsed, cancelled)
 
 
@@ -238,12 +239,15 @@ class _ScanSession:
         nested_source_keys: frozenset[str] = frozenset(),
         *,
         entry_limit: int | None = None,
+        progress: ProgressCallback | None = None,
     ):
         self.rules = _EntryRules(settings)
         self.rows = rows
         self.entry_limit = entry_limit
         self.visited = 0
         self.outcome = _ScanOutcome()
+        self.progress = progress
+        self._next_progress = self.outcome.started + PROGRESS_INTERVAL_SECONDS
         self.cancel = cancel
         self.nested_source_keys = nested_source_keys
         # Code projects listed with their top level only; see `_inside_project`.
@@ -262,6 +266,16 @@ class _ScanSession:
     def report(self, *, cancelled: bool) -> ScanReport:
         return self.outcome.report(self.rows.count, cancelled=cancelled)
 
+    def _record_visit(self) -> None:
+        """Count work even when a long run of exclusions stages no rows."""
+        self.visited += 1
+        if self.progress is None:
+            return
+        now = time.perf_counter()
+        if now >= self._next_progress:
+            self.progress(self.visited)
+            self._next_progress = now + PROGRESS_INTERVAL_SECONDS
+
     def finish_staging(self) -> bool:
         """Write the last partial batch, then keep old rows the scan could not replace."""
         if self.cancelled:
@@ -269,6 +283,20 @@ class _ScanSession:
         self.rows.flush()
         self.rows.retain_previous(self.outcome.retained_paths)
         return not self.cancelled
+
+    def scan_source(self, source: CatalogSource) -> None:
+        """Time each full-scan root, including batches flushed during its walk."""
+        started = time.perf_counter()
+        visited = self.visited
+        skipped = self.outcome.skipped
+        self.scan_tree(source.root, source, configured=True)
+        logger.info(
+            "Full scan root: path=%s visited=%d skipped=%d elapsed_ms=%.0f",
+            source.root,
+            self.visited - visited,
+            self.outcome.skipped - skipped,
+            (time.perf_counter() - started) * 1000,
+        )
 
     def scan_tree(self, root: Path, source: CatalogSource, *, configured: bool) -> None:
         """Scan `root` below `source`; `configured` says the user chose the source."""
@@ -288,6 +316,7 @@ class _ScanSession:
         for path in paths:
             if self.cancelled:
                 return
+            self._record_visit()
             try:
                 item = self.rules.application_item(path)
             except OSError as exc:
@@ -337,13 +366,17 @@ class _ScanSession:
         """
         subfolders = []
         project = False
+        excluded = None if source.apps_only else self.rules.exclusions.excluded_names(folder)
         try:
             with long_paths.scandir(folder) as entries:
                 for entry in entries:
                     if self.cancelled or self.full:
                         break
-                    self.visited += 1
+                    self._record_visit()
                     project = project or is_project_marker(entry.name)
+                    if excluded and excluded(entry.name):
+                        self.outcome.skip()
+                        continue
                     subfolder = self._visit(entry, source)
                     if subfolder is not None:
                         subfolders.append(subfolder)
@@ -360,13 +393,13 @@ class _ScanSession:
 
     def _visit(self, entry: os.DirEntry, source: CatalogSource) -> Path | None:
         path = long_paths.ordinary_path(entry.path)
-        if path_key(path) in self.nested_source_keys:
+        if self.nested_source_keys and path_key(path) in self.nested_source_keys:
             self.outcome.skip()
             return None
         try:
             directory = entry.is_dir(follow_symlinks=False)
             info = entry.stat(follow_symlinks=False)
-            item = self.rules.entry_item(path, info, directory, application=source.apps_only)
+            item = self.rules.entry_item(path, info, directory)
         except OSError as exc:
             self.outcome.failure(path, "Cannot read", exc)
             return None
@@ -415,7 +448,9 @@ class _ScanSession:
         info = long_paths.lstat(path)
         if not stat.S_ISREG(info.st_mode):
             return None
-        item = self.rules.entry_item(path, info, directory=False, application=source.apps_only)
+        if not self.rules.exclusions.allows(path, application=source.apps_only):
+            return None
+        item = self.rules.entry_item(path, info, directory=False)
         if item is None or not source.accepts(item):
             return None
         return item
@@ -460,7 +495,7 @@ class CatalogIndexer:
         cancel = cancel or threading.Event()
         sources = catalog_sources(settings, application_roots)
         with self.store.snapshot() as connection:
-            session = _ScanSession(settings, _StagedRows(self.store, connection, None), cancel)
+            session = _ScanSession(settings, _StagedRows(self.store, connection), cancel)
             for path in paths:
                 if session.cancelled:
                     break
@@ -485,10 +520,12 @@ class CatalogIndexer:
             if any(outer != inner and is_within(inner.root, outer.root) for outer in sources)
         )
         with self.store.snapshot() as connection:
-            rows = _StagedRows(self.store, connection, progress)
-            session = _ScanSession(settings, rows, cancel, nested)
+            rows = _StagedRows(self.store, connection)
+            session = _ScanSession(settings, rows, cancel, nested, progress=progress)
             for source in sources:
-                session.scan_tree(source.root, source, configured=True)
+                if session.cancelled:
+                    break
+                session.scan_source(source)
             active = {source.id for source in sources}
             if settings.index_apps:
                 session.scan_applications(applications)
@@ -524,8 +561,10 @@ class CatalogIndexer:
         nested_source_keys = frozenset(path_key(source.root) for source in sources)
         limit = None if configured else OUTSIDE_SCOPE_ENTRY_LIMIT
         with self.store.snapshot() as connection:
-            rows = _StagedRows(self.store, connection, progress)
-            session = _ScanSession(settings, rows, cancel, nested_source_keys, entry_limit=limit)
+            rows = _StagedRows(self.store, connection)
+            session = _ScanSession(
+                settings, rows, cancel, nested_source_keys, entry_limit=limit, progress=progress
+            )
             session.scan_tree(scope, owner, configured=configured)
             if session.full:
                 logger.info("Explorer folder scan stopped after %d entries: %s", limit, scope)

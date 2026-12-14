@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -71,7 +72,7 @@ class ExclusionPolicy:
     def allows(self, path: Path, *, directory: bool = False, application: bool = False) -> bool:
         """`application` marks Start-menu and App Paths entries: file-name patterns such
         as `*.lnk` never hide them, while folder rules and markers still apply."""
-        if self._excluded_keys and path_key(path).startswith(self._excluded_keys):
+        if self.excludes_path(path):
             return False
         if not directory and not application and self._matches_pattern(path):
             return False
@@ -81,9 +82,27 @@ class ExclusionPolicy:
 
     def allows_contents(self, folder: Path) -> bool:
         """Whether entries inside `folder` may be listed, and the folder scanned."""
-        if self._excluded_keys and path_key(folder).startswith(self._excluded_keys):
-            return False
-        return self._allows_directory(folder)
+        return not self.excludes_path(folder) and self._allows_directory(folder)
+
+    def excludes_path(self, path: Path) -> bool:
+        """Check explicit path exclusions, independent of patterns and markers."""
+        return bool(self._excluded_keys) and path_key(path).startswith(self._excluded_keys)
+
+    def excluded_names(self, folder: Path) -> Callable[[str], bool]:
+        """Match directory entries before building paths or reading metadata.
+
+        A listing shares the normalized parent across all its names. The separator
+        is a Unicode normalization boundary, so each name can be normalized alone.
+        """
+        prefix = _pattern_path(folder) + "/" if self._path_globs else ""
+
+        def matches(entry_name: str) -> bool:
+            name = normalize(entry_name)
+            if self._matches_name(name):
+                return True
+            return bool(prefix) and self._matches_path((prefix + name).rstrip("/"))
+
+        return matches
 
     def _allows_directory(self, folder: Path) -> bool:
         cached = self._directory_cache.get(folder)
@@ -100,13 +119,15 @@ class ExclusionPolicy:
     def _allows_parent(self, folder: Path) -> bool:
         return folder.parent == folder or self._allows_directory(folder.parent)
 
-    def _matches_pattern(self, folder: Path) -> bool:
-        name = normalize(folder.name)
-        if name in self._plain_names or any(glob.fullmatch(name) for glob in self._name_globs):
-            return True
-        if not self._path_globs:
-            return False
-        path = _SEPARATORS.sub("/", "/" + normalize(str(folder))).rstrip("/")
+    def _matches_pattern(self, path: Path) -> bool:
+        return self._matches_name(normalize(path.name)) or (
+            bool(self._path_globs) and self._matches_path(_pattern_path(path))
+        )
+
+    def _matches_name(self, name: str) -> bool:
+        return name in self._plain_names or any(glob.fullmatch(name) for glob in self._name_globs)
+
+    def _matches_path(self, path: str) -> bool:
         return any(glob.fullmatch(path) for glob in self._path_globs)
 
     def _has_marker(self, folder: Path) -> bool:
@@ -121,6 +142,10 @@ class ExclusionPolicy:
                 return True  # Fail closed: an unreadable marker may exist.
             return True
         return False
+
+
+def _pattern_path(path: Path) -> str:
+    return _SEPARATORS.sub("/", "/" + normalize(str(path))).rstrip("/")
 
 
 def _is_glob(pattern: str) -> bool:

@@ -8,7 +8,9 @@ snapshot is not replaced underneath the user.
 
 from __future__ import annotations
 
+import logging
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -32,6 +34,7 @@ from winlauncher.ui.tasks import BackgroundTasks, TaskCategory
 
 FILE_REPAIR_BATCH_SIZE = 500
 MILLISECONDS_PER_SECOND = 1000
+logger = logging.getLogger(__name__)
 
 
 class IndexJobKind(StrEnum):
@@ -179,17 +182,34 @@ class IndexScheduler(QObject):
 
     # Worker thread ------------------------------------------------------------
 
-    def _work(self, job: IndexJob, settings: Settings) -> tuple[ScanReport, int]:
-        full = job.kind == IndexJobKind.FULL
-        if full and settings.index_apps and (folder := store_app_folder()) is not None:
-            sync_store_apps(folder)  # Before the roots are listed: it may create the folder.
-        if full and settings.index_windows_tools and (folder := windows_tools_folder()):
+    @staticmethod
+    def _prepare_applications(settings: Settings) -> tuple[Path, ...]:
+        """Refresh generated shortcuts before looking up the roots they may create."""
+        started = time.perf_counter()
+        if settings.index_apps and (folder := store_app_folder()) is not None:
+            sync_store_apps(folder)
+        store_done = time.perf_counter()
+        if settings.index_windows_tools and (folder := windows_tools_folder()):
             sync_windows_tools(
                 folder,
                 every_setting=settings.windows_settings_detail
                 == WindowsSettingsDetail.EVERY_SETTING,
                 english=settings.windows_tools_english,
             )
+        tools_done = time.perf_counter()
+        applications = registered_applications() if settings.index_apps else ()
+        logger.info(
+            "Full scan preparation: store_apps_ms=%.0f windows_tools_ms=%.0f registry_ms=%.0f",
+            (store_done - started) * MILLISECONDS_PER_SECOND,
+            (tools_done - store_done) * MILLISECONDS_PER_SECOND,
+            (time.perf_counter() - tools_done) * MILLISECONDS_PER_SECOND,
+        )
+        return applications
+
+    def _work(self, job: IndexJob, settings: Settings) -> tuple[ScanReport, int]:
+        started = time.perf_counter()
+        full = job.kind == IndexJobKind.FULL
+        applications = self._prepare_applications(settings) if full else ()
         roots = indexed_application_roots(settings)
         if job.kind == IndexJobKind.FILES:
             report = self.indexer.refresh_files(
@@ -200,11 +220,22 @@ class IndexScheduler(QObject):
                 settings,
                 scope=job.folder,
                 application_roots=roots,
-                applications=registered_applications() if full and settings.index_apps else (),
+                applications=applications,
                 cancel=job.cancel,
                 progress=self.progress.emit if full else None,
             )
-        return report, self.store.count()
+        count = self.store.count()
+        if full:
+            logger.info(
+                "Full scan: entries=%d skipped=%d errors=%d cancelled=%s scan_ms=%.0f total_ms=%.0f",
+                report.entries,
+                report.skipped,
+                len(report.errors),
+                report.cancelled,
+                report.elapsed * MILLISECONDS_PER_SECOND,
+                (time.perf_counter() - started) * MILLISECONDS_PER_SECOND,
+            )
+        return report, count
 
     # Results ------------------------------------------------------------------
 

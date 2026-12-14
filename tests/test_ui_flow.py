@@ -346,18 +346,40 @@ class SearchFlowTest(LauncherTest):
         self.assertIsNone(self.indexing.running)
         self.assertFalse(self.indexing.dirty_files)
 
+    def test_full_scan_logs_preparation_roots_and_total_time(self):
+        (self.root / "ignored.lnk").touch()
+        (self.root / "report.txt").touch()
+        self.indexing.request_full()
+        with self.assertLogs("winlauncher", level="INFO") as logs:
+            self.tasks.finish(TaskCategory.INDEX)
+        messages = "\n".join(logs.output)
+        self.assertIn("Full scan preparation: store_apps_ms=", messages)
+        self.assertIn("windows_tools_ms=", messages)
+        self.assertIn("registry_ms=", messages)
+        self.assertIn(f"Full scan root: path={self.root} visited=2 skipped=1 elapsed_ms=", messages)
+        self.assertIn("Full scan: entries=2 skipped=1 errors=0 cancelled=False scan_ms=", messages)
+        self.assertIn("total_ms=", messages)
+        self.assertNotIn("report.txt", messages)
+
     def test_partial_repairs_cannot_postpone_periodic_full_scan(self):
+        (self.root / "report.txt").touch()
         progress = QSignalSpy(self.indexing.progress)
         self.indexing.request_folder(self.root)
         self.assertTrue(self.indexing.periodic.isActive())
         self.indexing.periodic.stop()  # Simulate expiration while the repair is running.
         self.indexing.request_full()
-        with patch("winlauncher.catalog.indexer.SCAN_BATCH_SIZE", 1):
+        with (
+            patch("winlauncher.catalog.indexer.PROGRESS_INTERVAL_SECONDS", 0),
+            self.assertNoLogs("winlauncher.catalog.indexer", level="INFO"),
+            self.assertNoLogs("winlauncher.ui.indexing", level="INFO"),
+        ):
             self.tasks.finish(TaskCategory.INDEX)
         self.assertEqual(progress.count(), 0)
         self.assertEqual(self.indexing.running.kind, IndexJobKind.FULL)
         self.assertFalse(self.indexing.full_scan_pending)
-        self.tasks.finish(TaskCategory.INDEX)
+        with patch("winlauncher.catalog.indexer.PROGRESS_INTERVAL_SECONDS", 0):
+            self.tasks.finish(TaskCategory.INDEX)
+        self.assertEqual(progress.count(), 1)
         self.assertTrue(self.indexing.periodic.isActive())
 
     def test_restart_cancels_running_scan_and_discards_queued_repairs(self):

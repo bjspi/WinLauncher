@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import threading
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -128,6 +129,55 @@ class CatalogRepairTest(CatalogTest):
         self.assertFalse(allows("Work/[!z-a]", r"D:\Work\m\a.txt"))
         self.assertFalse(allows("Work/[]x]", r"D:\Work\]\a.txt"))
 
+    def test_progress_counts_excluded_entries_independently_of_staging(self):
+        for number in range(5):
+            self.file(f"{number}.skip")
+        settings = replace(self.settings, excluded_patterns=("*.skip",))
+        updates = []
+        scandir = long_paths.scandir
+
+        with patch("winlauncher.catalog.indexer.time") as clock:
+            clock.perf_counter.return_value = 0.0
+
+            @contextmanager
+            def timed_listing(folder):
+                with scandir(folder) as entries:
+                    yield timed_entries(entries)
+
+            def timed_entries(entries):
+                for elapsed, entry in zip((0.05, 0.21, 0.25, 0.39, 0.42), entries, strict=True):
+                    clock.perf_counter.return_value = elapsed
+                    yield entry
+
+            with patch.object(long_paths, "scandir", timed_listing):
+                report = self.indexer.scan(settings, progress=updates.append)
+
+        self.assertEqual(updates, [2, 5])
+        self.assertEqual((report.entries, report.skipped), (1, 5))
+
+    def test_listing_filters_patterns_before_building_paths_and_keeps_project_markers(self):
+        self.file("Photos/Café/IMAGE.JPG")
+        self.file("Photos/Café/keep.txt")
+        self.file("Photos/Café/pyproject.toml")
+        hidden = self.file("Photos/Café/explicit.txt")
+        self.settings = replace(
+            self.settings,
+            excluded_patterns=("photos/**/cafe/*.jpg", "pyproject.toml"),
+            excluded_paths=(str(hidden),),
+        )
+        with patch.object(long_paths, "ordinary_path", wraps=long_paths.ordinary_path) as paths:
+            report = self.scan()
+        self.assertEqual(report.skipped, 3)
+        self.assertEqual(paths.call_count, 4)  # Two folders, keep.txt and the explicit exclusion.
+        self.assertEqual(
+            set(self.indexed()), {".", "Photos", "Photos/Café", "Photos/Café/keep.txt"}
+        )
+        with self.store.connect() as connection:
+            marked = connection.execute(
+                "SELECT path FROM entries WHERE attributes & ?", (PROJECT_ATTRIBUTE,)
+            ).fetchall()
+        self.assertEqual([row[0] for row in marked], [str(hidden.parent)])
+
     def test_cancelled_scan_preserves_entire_previous_snapshot(self):
         self.file("original.txt")
         self.scan()
@@ -137,10 +187,12 @@ class CatalogRepairTest(CatalogTest):
         cancel = threading.Event()
 
         def stop_after_batch(count):
-            self.assertEqual(self.store.count(), previous)
-            cancel.set()
+            if count == 500:
+                self.assertEqual(self.store.count(), previous)
+                cancel.set()
 
-        report = self.indexer.scan(self.settings, cancel=cancel, progress=stop_after_batch)
+        with patch("winlauncher.catalog.indexer.PROGRESS_INTERVAL_SECONDS", 0):
+            report = self.indexer.scan(self.settings, cancel=cancel, progress=stop_after_batch)
         self.assertTrue(report.cancelled)
         self.assertEqual(self.store.count(), previous)
         self.assertFalse(self.hits("new-"))

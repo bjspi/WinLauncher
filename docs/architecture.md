@@ -174,9 +174,12 @@ One scan is split along its responsibilities:
 - `_EntryRules` decides whether an entry belongs in the catalog: links and offline
   folders, exclusions and ignored priorities. A scoped scan applies the same rules
   to every ancestor up to its source root (`allows_scope`). Disk errors propagate.
-- `_ScanSession` walks directories. Entries stream from `os.scandir`; traversal
-  state is a local pending-folder list. Each visit returns the subfolder to descend
-  into, so no mutable state is passed through parameters.
+- `_ScanSession` walks directories with a local pending-folder list. It counts
+  visits for progress independently of SQLite batches. For ordinary sources,
+  `ExclusionPolicy` normalizes the parent once per listing and matches names
+  from `os.scandir` before path construction and metadata lookup. Even excluded
+  names can mark a code project. Application sources keep their exemption from
+  file patterns. Ranking rules run during indexing only if a rule can ignore items.
 - `catalog/long_paths.py` gives every `stat`/`lstat`/`scandir` call the
   extended-length form for paths of 240 characters or more and turns entry paths
   back into ordinary ones, so the catalog never stores the `\\?\` prefix.
