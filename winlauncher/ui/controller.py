@@ -28,7 +28,7 @@ from winlauncher.platform.startup_timing import StartupTimings
 from winlauncher.platform.store_apps import store_app_folder
 from winlauncher.platform.windows_tools import windows_tools_folder
 from winlauncher.plugins.host import PluginHost
-from winlauncher.plugins.registry import discover_plugins
+from winlauncher.plugins.registry import Discovery
 from winlauncher.plugins.search import PluginHit
 from winlauncher.plugins.sources import CLONES_FOLDER, Offer, PluginSources
 from winlauncher.search.native_engine import native_availability
@@ -43,7 +43,7 @@ from winlauncher.ui.dialogs import bring_to_front, run_modal
 from winlauncher.ui.exclude_dialog import ExcludeFolderDialog, FolderChoice, exclusion_candidates
 from winlauncher.ui.index_status import IndexStatus
 from winlauncher.ui.indexing import IndexScheduler
-from winlauncher.ui.platform_events import FolderWatch, KeyboardInput
+from winlauncher.ui.platform_events import FolderWatch, KeyboardCapture, KeyboardInput
 from winlauncher.ui.plugin_sources import SourceWatcher
 from winlauncher.ui.plugins import PluginIcons, PluginScheduler
 from winlauncher.ui.release_updates import ReleaseUpdates
@@ -85,18 +85,29 @@ class LauncherController(QObject):
         self.first_start = not self.settings_file.path.exists()
         if self.first_start:
             self.settings_file.save(self.settings)
+        capture = KeyboardCapture(hooks)
+        capture.start(self.settings)
+        timings.mark("settings_keyboard")
+        try:
+            self._initialize(capture, timings)
+        except BaseException:
+            capture.stop()
+            raise
+
+    def _initialize(self, capture: KeyboardCapture, timings: StartupTimings) -> None:
+        """Finish building the UI while the keyboard thread queues early shortcuts."""
         theme().use(Appearance(self.settings.appearance))  # Before any window exists.
-        self.store = CatalogStore(data_dir / "catalog.sqlite3")
+        self.store = CatalogStore(self.data_dir / "catalog.sqlite3")
         self.actions = ItemActions(self.store)
         self.settings_dialog: SettingsDialog | None = None  # While Settings is open.
         # The launcher's search, hidden only while the Exclude picker is open.
         self.search_paused = False
         self._closed = False
-        timings.mark("settings_catalog")
+        timings.mark("catalog")
 
         self._create_window(timings)
         self._create_services()
-        self._connect_services()
+        self._connect_services(capture)
         self._start_services()
         timings.mark("services")
 
@@ -104,13 +115,7 @@ class LauncherController(QObject):
         data_dir = self.data_dir
         # Shared by the result list and the Websites settings.
         self.website_icons = WebsiteIcons(self)
-        copies = self.settings.plugin_copies
-        self.plugins = PluginHost(
-            discover_plugins([self.own_plugin_folder], self.active_plugin_folders(), copies=copies),
-            data_dir,
-        )
-        self.plugins.forget_removed_copies(copies)
-        timings.mark("plugins")
+        self.plugins = PluginHost(Discovery(), data_dir)
         # Shared by the bar's menu, the tray and the Settings dialog.
         self.placement = BarPlacement(data_dir / BAR_PLACEMENT_FILE, self)
         self.window = LauncherWindow(
@@ -130,13 +135,13 @@ class LauncherController(QObject):
             self.tasks,
             self.effective_settings,
             self,
-            self.plugins,
         )
         self.plugin_answers = PluginAnswers(
             self.plugins, self.window, self.tasks, lambda: self.settings, self
         )
         self.plugin_refresh = PluginScheduler(self.plugins, self.tasks, lambda: self.settings, self)
         self.plugin_refresh.items_changed.connect(self.search.refresh)
+        self.plugin_refresh.loaded.connect(self._plugins_loaded)
         self.plugin_sources = SourceWatcher(
             PluginSources(data_dir / CLONES_FOLDER, self.own_plugin_folder),
             self.tasks,
@@ -157,9 +162,9 @@ class LauncherController(QObject):
             self.updater, self.window, self.tray, self.status, self.data_dir, self.restart
         )
 
-    def _connect_services(self) -> None:
+    def _connect_services(self, capture: KeyboardCapture) -> None:
         self.keyboard = KeyboardInput(
-            self.hooks_requested,
+            capture,
             self.window,
             self.status,
             self.indexing,
@@ -206,16 +211,21 @@ class LauncherController(QObject):
         self.window.shown.connect(self._start_ui_delay_check)
 
     def _start_services(self) -> None:
+        QTimer.singleShot(0, self.keyboard, self.keyboard.drain)
         self._report_search_engine()
         self.tray.show()
-        self.keyboard.start(self.settings)
         self.folders.start()
         self.updater.start_watching()
-        QTimer.singleShot(0, self.window.warm_up_text)  # Once the event loop is idle.
         self.index_status.warm_search_index()
         QTimer.singleShot(0, self.indexing.request_full)
-        self.plugin_refresh.start()
+        self.plugin_refresh.start(self.own_plugin_folder)
         self.plugin_sources.start()
+
+    def _plugins_loaded(self) -> None:
+        """Reparse early input once keywords, live searches and answers are available."""
+        self.search.plugins_loaded(self.plugins)
+        if self.window.isVisible() and self.window.query.text().strip():
+            self.plugin_answers.text_changed()
 
     # Wiring -------------------------------------------------------------------
 
@@ -253,10 +263,6 @@ class LauncherController(QObject):
     def own_plugin_folder(self) -> Path:
         """Where WinLauncher looks for plugins without any configuration."""
         return self.data_dir / "plugins"
-
-    def active_plugin_folders(self) -> list[Path]:
-        """Plugin folders of local sources the user activated; loaded after the own folder."""
-        return [Path(folder) for folder in self.settings.active_plugins]
 
     def effective_settings(self) -> Settings:
         """The user's settings, with WinLauncher's own data directory always excluded."""

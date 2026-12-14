@@ -3,7 +3,7 @@
 Thread-safe and free of Qt: refreshes run on a plugin worker, searches on the
 search workers. Each plugin's items are one immutable tuple that a refresh
 replaces whole, so a search never sees half a refresh. The last items are kept in
-`<data>/plugin-data/<id>/items.json`, so results appear at once after a restart
+`<data>/plugin-data/<id>/items.json`, so results appear as soon as plugins load
 and survive a failed refresh.
 """
 
@@ -45,31 +45,63 @@ from winlauncher.search.syntax_help import SyntaxTip
 logger = logging.getLogger(__name__)
 
 
+class PluginCatalog:
+    """Plugin entries prepared in isolation before searches can reach them."""
+
+    def __init__(
+        self, found: Discovery, entries: dict[str, PluginEntry], budget: SearchBudget
+    ) -> None:
+        self.found = found
+        self.entries = entries
+        self.queries = PluginQueries(entries, budget)
+        self.actions = PluginActions(entries)
+
+    def load_cached(self) -> bool:
+        """Read every listing, even if the first one already has items."""
+        loaded = False
+        for entry in self.entries.values():
+            if entry.load_cached():
+                loaded = True
+        return loaded
+
+    def prepare_cached(self) -> None:
+        """Prepare cached items for fuzzy matching on a worker."""
+        for entry in self.entries.values():
+            prepare_forms(entry.searchable)
+
+
 class PluginHost:
     """Resolve configuration and route UI calls to shared plugin entries."""
 
     def __init__(self, found: Discovery, data_dir: Path):
         """`data_dir` is WinLauncher's data directory; plugins get folders below it."""
         self.data_dir = data_dir / "plugin-data"
-        self.problems = tuple(found.problems)  # Plugins that failed to load.
-        self._sources = dict(found.sources)
-        self._shadowed = {key: tuple(copies) for key, copies in found.shadowed.items()}
-        self._copies = dict(found.copies)
         self.budget = SearchBudget()
         self.internet = InternetState()
-        self._entries = {
+        self.catalog = self.prepare(found)
+
+    def prepare(self, found: Discovery) -> PluginCatalog:
+        """Build entries on the loader's thread without changing the current catalog."""
+        entries = {
             plugin.id: PluginEntry(
                 plugin,
                 self.data_dir / plugin.id,
-                self.source(plugin.id).version,
+                found.sources.get(plugin.id, PluginSource(plugin.id)).version,
                 self.internet_state,
                 self.budget,
                 literal=literal_patterns(plugin.literal_terms),
             )
             for plugin in found.plugins
         }
-        self.queries = PluginQueries(self._entries, self.budget)
-        self.actions = PluginActions(self._entries)
+        return PluginCatalog(found, entries, self.budget)
+
+    @property
+    def _entries(self) -> dict[str, PluginEntry]:
+        return self.catalog.entries
+
+    @property
+    def problems(self) -> tuple[str, ...]:
+        return tuple(self.catalog.found.problems)
 
     def internet_state(self) -> InternetState:
         """An immutable snapshot; existing plugin contexts see later observations too."""
@@ -95,15 +127,15 @@ class PluginHost:
 
     def source(self, plugin_id: str) -> PluginSource:
         """Where the plugin was loaded from, for the settings page."""
-        return self._sources.get(plugin_id, PluginSource(plugin_id))
+        return self.catalog.found.sources.get(plugin_id, PluginSource(plugin_id))
 
     def shadowed(self, plugin_id: str) -> tuple[PluginSource, ...]:
         """Other copies of the plugin that were skipped because this one came first."""
-        return self._shadowed.get(plugin_id, ())
+        return tuple(self.catalog.found.shadowed.get(plugin_id, ()))
 
     def copy(self, plugin_id: str) -> PluginCopy | None:
         """What the plugin copies, when it is a copy of another plugin."""
-        return self._copies.get(plugin_id)
+        return self.catalog.found.copies.get(plugin_id)
 
     def forget_removed_copies(self, kept: Sequence[PluginCopy]) -> None:
         """Delete the data folders of copies that are no longer configured.
@@ -168,21 +200,11 @@ class PluginHost:
         return self._entries[plugin_id].context(config, cancel, dialogs)
 
     def load_cached(self) -> bool:
-        """Load every plugin even if the first one already has items."""
-        loaded = False
-        for entry in self._entries.values():
-            if entry.load_cached():
-                loaded = True
-        return loaded
+        return self.catalog.load_cached()
 
     def prepare_cached(self) -> None:
-        """Prepare what `load_cached` read for fuzzy matching; runs on a worker.
-
-        Reading the cache stays quick on the UI thread; until this ran, the first
-        search computes what it needs itself.
-        """
-        for entry in self._entries.values():
-            prepare_forms(entry.searchable)
+        """Prepare cached items for fuzzy matching on a worker."""
+        self.catalog.prepare_cached()
 
     def refresh(
         self,
@@ -207,11 +229,12 @@ class PluginHost:
     ) -> PluginSearch:
         if isinstance(query, PluginQuery):
             config = self.config(query.plugin_id, configs)
-            return self.queries.targeted(query, config, limit, cancel, time_limit_ms)
+            return self.catalog.queries.targeted(query, config, limit, cancel, time_limit_ms)
         if not plugins_answer(query):
             return PluginSearch()
-        return self.queries.ordinary(
-            query, self.enabled(configs), limit, cancel=cancel, time_limit_ms=time_limit_ms
+        enabled = self.enabled(configs)
+        return self.catalog.queries.ordinary(
+            query, enabled, limit, cancel=cancel, time_limit_ms=time_limit_ms
         )
 
     def live_search(
@@ -221,41 +244,44 @@ class PluginHost:
         limit: int,
         cancel: threading.Event,
     ) -> PluginSearch:
-        return self.queries.live_search(query, self.config(query.plugin_id, configs), limit, cancel)
+        return self.catalog.queries.live_search(
+            query, self.config(query.plugin_id, configs), limit, cancel
+        )
 
     def open(self, hit: PluginHit, config: PluginConfig) -> None:
-        self.actions.open(hit, config)
+        self.catalog.actions.open(hit, config)
 
     def preview(
         self, hit: PluginHit, config: PluginConfig, cancel: threading.Event
     ) -> PluginPreview | None:
-        return self.actions.preview(hit, config, cancel)
+        return self.catalog.actions.preview(hit, config, cancel)
 
     def tips(self, configs: Sequence[PluginConfig]) -> list[SyntaxTip]:
-        return self.queries.tips(self.enabled(configs))
+        enabled = self.enabled(configs)
+        return self.catalog.queries.tips(enabled)
 
     def answering(self, configs: Sequence[PluginConfig]) -> bool:
-        return self.queries.answering(self.enabled(configs))
+        return self.catalog.queries.answering(self.enabled(configs))
 
     def answer(self, text: str, configs: Sequence[PluginConfig]) -> Calculation | None:
-        return self.queries.answer(text, self.enabled(configs))
+        return self.catalog.queries.answer(text, self.enabled(configs))
 
     def item_menu(self, hit: PluginHit) -> ItemMenu:
-        return self.actions.item_menu(hit)
+        return self.catalog.actions.item_menu(hit)
 
     def run_item_action(
         self, hit: PluginHit, action: PluginAction, config: PluginConfig, dialogs: CommandDialogs
     ) -> str | None:
-        return self.actions.run_item_action(hit, action, config, dialogs)
+        return self.catalog.actions.run_item_action(hit, action, config, dialogs)
 
     def exclude(self, hit: PluginHit, config: PluginConfig, dialogs: CommandDialogs) -> bool:
-        return self.actions.exclude(hit, config, dialogs)
+        return self.catalog.actions.exclude(hit, config, dialogs)
 
     def commands(self, plugin_id: str) -> tuple[PluginCommand, ...]:
-        return self.actions.commands(plugin_id)
+        return self.catalog.actions.commands(plugin_id)
 
     def command_shown(self, plugin_id: str, command: PluginCommand, config: PluginConfig) -> bool:
-        return self.actions.command_shown(plugin_id, command, config)
+        return self.catalog.actions.command_shown(plugin_id, command, config)
 
     def run_command(
         self,
@@ -264,4 +290,4 @@ class PluginHost:
         config: PluginConfig,
         dialogs: CommandDialogs,
     ) -> str | None:
-        return self.actions.run_command(plugin_id, command, config, dialogs)
+        return self.catalog.actions.run_command(plugin_id, command, config, dialogs)

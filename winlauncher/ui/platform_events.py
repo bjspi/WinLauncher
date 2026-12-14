@@ -58,12 +58,40 @@ def _drain(events: queue.SimpleQueue[_Event]) -> Iterator[_Event]:
         yield events.get()
 
 
+class KeyboardCapture:
+    """Queue shortcuts from the moment settings are known, even before Qt has a bar."""
+
+    def __init__(self, hooks: bool) -> None:
+        self.enabled = hooks and os.name == "nt"
+        self.events: queue.SimpleQueue[KeyboardIntent] = queue.SimpleQueue()
+        self.listener = None
+
+    def start(self, settings: Settings) -> None:
+        if not self.enabled:
+            return
+        from winlauncher.platform.keyboard import KeyboardListener
+
+        self.listener = KeyboardListener(
+            self.events,
+            interval_ms=settings.double_ctrl_ms,
+            explorer_typing=settings.explorer_typing,
+            quick_switch=settings.quick_switch,
+        )
+        self.listener.start()
+
+    def stop(self) -> None:
+        if self.listener is not None:
+            self.listener.stop()
+            self.listener.join(timeout=1)
+            self.listener = None
+
+
 class KeyboardInput(QObject):
     """Dispatch hotkeys and typing in Explorer and file dialogs."""
 
     def __init__(
         self,
-        hooks: bool,
+        capture: KeyboardCapture,
         window: LauncherWindow,
         status: StatusBoard,
         indexing: IndexScheduler,
@@ -72,35 +100,20 @@ class KeyboardInput(QObject):
         parent: QObject,
     ) -> None:
         super().__init__(parent)
-        self.hooks_enabled = hooks and os.name == "nt"
+        self.capture = capture
         self.window, self.status, self.indexing = window, status, indexing
         self.tasks, self.actions = tasks, actions
-        self.keyboard = None
-        self.events: queue.SimpleQueue[KeyboardIntent] = queue.SimpleQueue()
+        self.events = capture.events
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.drain)
         self.timer.start(KEYBOARD_POLL_MS)
 
     def start(self, settings: Settings) -> None:
         self.status.clear_topic(ProblemTopic.KEYBOARD)
-        if not self.hooks_enabled:
-            return
-        from winlauncher.platform.keyboard import KeyboardListener
-
-        self.keyboard = KeyboardListener(
-            self.events,
-            interval_ms=settings.double_ctrl_ms,
-            explorer_typing=settings.explorer_typing,
-            quick_switch=settings.quick_switch,
-        )
-        self.keyboard.start()
+        self.capture.start(settings)
 
     def stop(self) -> None:
-        if self.keyboard is None:
-            return
-        self.keyboard.stop()
-        self.keyboard.join(timeout=1)
-        self.keyboard = None
+        self.capture.stop()
 
     def drain(self) -> None:
         for intent in _drain(self.events):

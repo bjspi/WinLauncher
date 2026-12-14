@@ -18,6 +18,7 @@ from itertools import islice
 
 from winlauncher.catalog.model import normalize
 from winlauncher.plugins.api import PluginItem
+from winlauncher.plugins.config import PluginConfig
 from winlauncher.search.matching import (
     MIN_FUZZY_TERM_LENGTH,
     NameForms,
@@ -92,14 +93,29 @@ class PluginQuery:
     text: str = ""  # For a live plugin: what was typed behind the keyword, trimmed.
 
 
+def _keyword(text: str) -> str:
+    return normalize(text.strip().removeprefix(ONLY_PLUGIN_PREFIX).partition(" ")[0])
+
+
+def configured_keyword(text: str, configs: Sequence[PluginConfig]) -> bool:
+    """Recognize saved keywords before the plugin can declare its routes and search mode."""
+    word = _keyword(text)
+    if not word:
+        return False
+    for config in configs:
+        if config.enabled and any(word == normalize(key) for key in config.keyword_routes()):
+            return True
+    return False
+
+
 def plugin_query(text: str, keywords: dict[str, KeywordTarget]) -> PluginQuery | None:
     """The plugin query `text` asks for; `keywords` maps normalized keywords to targets."""
     typed = text.strip()
     alone = typed.startswith(ONLY_PLUGIN_PREFIX)
-    keyword, _, rest = typed.removeprefix(ONLY_PLUGIN_PREFIX).partition(" ")
-    target = keywords.get(normalize(keyword)) if keyword else None
+    target = keywords.get(_keyword(typed))
     if target is None:
         return None
+    rest = typed.partition(" ")[2]
     files = None if alone or target.live else _parsed(typed)
     text = rest.strip() if target.live else ""
     return PluginQuery(target.plugin_id, _parsed(rest), files, target.route, target.live, text)

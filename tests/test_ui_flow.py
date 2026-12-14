@@ -15,16 +15,17 @@ from PySide6.QtCore import QEvent, QLocale, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication
-from ui_support import LauncherTest
+from ui_support import DeferredTasks, LauncherTest
 
 from winlauncher.calculator import Calculation
 from winlauncher.catalog import long_paths
 from winlauncher.catalog.model import CatalogItem, FolderDepth, ItemKind
 from winlauncher.platform.changes import FileChange, FolderChange, WatchFailed, WatchRestored
-from winlauncher.platform.gesture import InputUnavailable
+from winlauncher.platform.gesture import InputUnavailable, ShowRequested
 from winlauncher.search.query_parser import parse_query
 from winlauncher.search.ranking import SearchHit
 from winlauncher.search.syntax_help import SyntaxTip
+from winlauncher.ui.controller import LauncherController
 from winlauncher.ui.indexing import IndexJobKind
 from winlauncher.ui.search_session import PendingAction
 from winlauncher.ui.tasks import TaskCategory
@@ -32,6 +33,46 @@ from winlauncher.websites import WebsiteQuery, WebsiteShortcut, WebsiteTarget
 
 
 class SearchFlowTest(LauncherTest):
+    def test_shortcut_before_window_construction_works_before_plugins_load(self):
+        order = []
+
+        def listen(events, **options):
+            listener = Mock()
+            listener.start.side_effect = lambda: events.put(ShowRequested("double_ctrl"))
+            order.append("keyboard")
+            return listener
+
+        def catalog(path):
+            order.append("catalog")
+            return self.controller.store
+
+        with (
+            patch("winlauncher.platform.keyboard.KeyboardListener", side_effect=listen),
+            patch("winlauncher.ui.controller.CatalogStore", side_effect=catalog),
+            patch("winlauncher.ui.controller.BackgroundTasks", DeferredTasks),
+            patch("winlauncher.ui.platform_events.FolderWatch.start"),
+            patch("winlauncher.ui.updater.ReleaseUpdater.start_watching"),
+            patch("winlauncher.ui.tray.QSystemTrayIcon.isSystemTrayAvailable", return_value=False),
+        ):
+            early = LauncherController(self.data)
+        self.addCleanup(early.close)
+        self.assertEqual(order, ["keyboard", "catalog"])
+        self.assertEqual(early.tasks.count(TaskCategory.PLUGIN), 0)
+        self.app.processEvents()
+        self.assertTrue(early.window.isVisible())
+        self.assertTrue(early.plugin_refresh.loading)
+        self.assertEqual(early.tasks.count(TaskCategory.PLUGIN), 1)
+
+    def test_failed_start_stops_the_early_keyboard_listener(self):
+        with (
+            patch("winlauncher.platform.keyboard.KeyboardListener") as listener,
+            patch("winlauncher.ui.controller.CatalogStore", side_effect=OSError("unavailable")),
+            self.assertRaisesRegex(OSError, "unavailable"),
+        ):
+            LauncherController(self.data)
+        listener.return_value.stop.assert_called_once_with()
+        listener.return_value.join.assert_called_once()
+
     def test_a_plugin_answer_shows_in_the_calculation_row_once_it_arrives(self):
         answer = Calculation("5 km in mi", "3.10686 mi", "5 km")
         host = self.controller.plugins

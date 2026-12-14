@@ -497,6 +497,9 @@ is sent to a remote service.
 Double Ctrl requires two short Ctrl press/release pairs within the configured
 interval (default 350 ms, configurable 150–800 ms). Repeats, long holds and Ctrl
 chords invalidate the gesture. Ctrl+Alt+Space is an alternate registered hotkey.
+The primary instance starts listening after reading its settings, before opening
+the catalog and building the window. Shortcuts received during construction are
+queued for the first UI event loop turn. They do not wait for plugin loading.
 
 Explorer typing starts only when a recognized file view has focus and a unique
 filesystem folder can be resolved. Address bars, search fields, rename fields,
@@ -832,7 +835,14 @@ it does not scan disks or probe markers. Empty rules cannot be previewed or adde
 
 ## Search plugins
 
-Plugins are loaded once at start, and WinLauncher ships none. A plugin is a folder
+Plugins load once in the background after the event loop starts. File searches
+work during loading. An enabled plugin's saved keyword or route shows a loading
+message and keeps a pending Enter for that plugin. When loading finishes, the
+visible search is reevaluated with plugins available. A missing plugin or route
+cannot redirect a pending Enter to a file. Settings adds plugin pages as they
+become available and honors a requested plugin page unless the user moved on.
+
+WinLauncher ships no plugins. A plugin is a folder
 `<name>/plugin.py` with an optional `<name>/plugin.toml` whose `version` is shown
 in its settings card; a loose `<name>.py` file is a plugin too. Packages declaring
 entry points of the group `winlauncher.plugins` load first, then every plugin of
@@ -854,9 +864,8 @@ label), `round_icons`, `refresh_minutes` or `options` that WinLauncher could not
 settings page and every result row read these, so they are checked once instead of
 failing later. A `PluginItem` whose key or name is missing or whose other fields
 are not text fails its refresh. Settings buttons a plugin declares that are not
-usable `PluginCommand` values are dropped. No plugin call runs on the GUI thread,
-and the worker threads are daemons, so a plugin stuck in a call delays only other
-plugin work and never prevents WinLauncher from quitting.
+usable `PluginCommand` values are dropped. Discovery and refresh use daemon
+workers, so a plugin stuck in either does not prevent WinLauncher from quitting.
 
 Settings has one **Plugins** page: what the sources offer, the problems of the
 last start, what all plugins share (**All plugins**), the source list and the
@@ -904,7 +913,7 @@ keyword. Keywords are letters, digits, `_` and `-`. Every keyword and route keyw
 of the enabled plugins must differ from website keywords and from each other,
 ignoring case and accents; a route the plugin no longer declares claims no word.
 
-An enabled plugin refreshes 4 s after start (or after it is enabled) if its cached
+An enabled plugin refreshes 4 s after loading (or after it is enabled) if its cached
 list is older than its interval, was listed by another version of the plugin (its
 `plugin.toml` version, so an update's new chips or data appear) or the last refresh
 failed, then at its interval. Until then the cached list stays searchable.

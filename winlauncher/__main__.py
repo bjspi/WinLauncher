@@ -21,6 +21,7 @@ from pathlib import Path
 
 import truststore
 from PySide6.QtCore import QEventLoop, QLockFile, QProcess, Qt, QTimer
+from PySide6.QtGui import QFont
 from PySide6.QtNetwork import QLocalServer, QLocalSocket, QSslSocket
 from PySide6.QtWidgets import QApplication, QProgressDialog, QSystemTrayIcon
 
@@ -115,6 +116,10 @@ def _create_application() -> QApplication:
     app.setApplicationVersion(__version__)
     app.setQuitOnLastWindowClosed(False)  # The tray keeps WinLauncher running.
     app.setStyle("Fusion")
+    # Give Qt the symbol fonts directly. Measuring every hint in every size
+    # before the first event can stall keyboard dispatch for several seconds.
+    for family in {"Segoe UI", app.font().family()}:
+        QFont.insertSubstitutions(family, ["Segoe UI Symbol", "Segoe UI Emoji"])
     # Qt adopts Windows' tooltip slide and fade; tooltips appear at once instead.
     app.setEffectEnabled(Qt.UIEffect.UI_AnimateTooltip, False)
     app.setEffectEnabled(Qt.UIEffect.UI_FadeTooltip, False)

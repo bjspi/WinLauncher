@@ -10,7 +10,7 @@ from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter
+from PySide6.QtGui import QColor, QIcon, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -69,10 +69,6 @@ SURFACE_RADIUS = 10  # Matches QFrame#surface in the theme.
 
 
 HINT_SPACING = 8  # Between the shortcut hint and the kind filter buttons.
-# Symbols the bar draws; Segoe UI lacks some, and Windows searches every installed
-# font for a fallback the first time one is measured, which takes 100-300 ms.
-BAR_SYMBOLS = "↵ ↑↓ ✕ ★ · … –"
-BAR_FONT_POINTS = (8, 9, 10, 11, 18)  # Status and hints, rows and the query field.
 NO_MATCHES = "No matches. Try a shorter name, another spelling or fewer filters."
 
 
@@ -494,6 +490,9 @@ class LauncherWindow(QWidget):
         """A plugin searches by itself, which may take a moment: no older results meanwhile."""
         self._show_message(f"Searching {label}…")
 
+    def show_loading_plugins(self) -> None:
+        self._show_message("Loading plugins…")
+
     def show_query_error(self, message: str) -> None:
         self._show_message(message)
 
@@ -613,14 +612,6 @@ class LauncherWindow(QWidget):
         self.focus_watch.activate(scope is not None)
         self.query.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
         self.query_changed.emit()
-
-    def warm_up_text(self) -> None:
-        """Load fonts and symbol fallbacks once while idle, not when the bar first opens."""
-        for points in BAR_FONT_POINTS:
-            QFontMetrics(QFont("Segoe UI", points)).horizontalAdvance(BAR_SYMBOLS)
-        for label in (self.hint, self.status):
-            label.ensurePolished()  # Their font comes from the style sheet.
-            label.fontMetrics().horizontalAdvance(BAR_SYMBOLS)
 
     def type_filter(self, text: str) -> None:
         """Replace the query with a filter from the syntax help, ready to complete."""

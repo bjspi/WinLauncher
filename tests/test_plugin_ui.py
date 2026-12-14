@@ -37,6 +37,91 @@ from winlauncher.ui.tasks import TaskCategory
 from winlauncher.ui.updater import ReleaseUpdater
 
 
+class PluginStartupTest(LauncherTest):
+    """Keep the plugin worker pending while using the bar and Settings."""
+
+    def setUp(self):
+        self.config = PluginConfig("fake", enabled=True, keywords=("fk",))
+        self.start_launcher(
+            files=("Anna notes.txt",),
+            plugins=(FakePlugin(),),
+            configs=(self.config,),
+            load_plugins=False,
+        )
+
+    def test_local_search_works_before_discovery_and_cache_joins_the_typed_query(self):
+        self.discover.assert_not_called()
+        self.assertTrue(self.controller.plugin_refresh.loading)
+        self.window.query.setText("anna")
+        self.controller.search.run()
+        self.tasks.finish(TaskCategory.SEARCH)
+        self.assertEqual(self.window.selected_hit().item.path, self.root / "Anna notes.txt")
+        previous = PluginHost(Discovery([FakePlugin()]), self.data)
+        previous.refresh("fake", self.config)
+        self.window.query.setText("anna notes")
+        self.controller.search.run()
+        self.window.query.setText("@fk bernd")
+        self.controller.search.run()
+        self.assertEqual(self.window.empty.text(), "Loading plugins…")
+        self.controller.search.request_open(None)
+        with patch("winlauncher.plugins.host.prepare_forms") as prepare:
+            self.tasks.finish(TaskCategory.PLUGIN)
+            prepare.assert_called_once()
+        self.discover.assert_called_once()
+        self.assertFalse(self.controller.plugin_refresh.loading)
+        self.tasks.finish(TaskCategory.SEARCH)
+        self.tasks.finish(TaskCategory.PLUGIN_OPEN)
+        self.assertEqual(self.controller.plugins.plugin("fake").opened, [BERND])
+        self.tasks.finish(TaskCategory.SEARCH)  # The earlier file query finishes last.
+        self.launch.assert_not_called()
+
+    def test_settings_opens_the_requested_plugin_when_available(self):
+        self.controller.edit_settings("Fake")
+        dialog = self.controller.settings_dialog
+        self.assertEqual(dialog.current_page(), "Plugins")
+        self.assertIsNone(dialog.plugin_pages)
+        self.assertEqual(dialog.read_settings().plugins, (self.config,))
+        self.tasks.finish(TaskCategory.PLUGIN)
+        self.assertEqual(dialog.current_page(), "Fake")
+        self.assertEqual(dialog.plugin_pages.card("fake").heading, "Fake")
+
+    def test_new_plugin_pages_keep_the_current_page_and_search_links(self):
+        self.controller.edit_settings("Fake")
+        dialog = self.controller.settings_dialog
+        dialog.show_page("Ranking")
+        page = dialog.pages.currentWidget()
+        dialog.search.field.setText("Shortcuts")
+        self.tasks.finish(TaskCategory.PLUGIN)
+        self.assertEqual(dialog.current_page(), "Ranking")
+        self.assertIs(dialog.pages.currentWidget(), page)
+        dialog.search._open_current()
+        self.assertEqual(dialog.current_page(), "Shortcuts")
+
+    def test_manual_refresh_during_discovery_runs_after_loading(self):
+        self.controller.rescan()
+        self.tasks.finish(TaskCategory.PLUGIN)
+        self.assertTrue(self.controller.plugin_refresh.is_refreshing("fake"))
+        self.tasks.finish(TaskCategory.PLUGIN)
+        self.assertIn(ANNA, self.controller.plugins.state("fake").items)
+
+    def test_failed_discovery_never_redirects_pending_enter_to_a_file(self):
+        self.show_file_result("fk.txt")
+        self.window.query.setText("fk")
+        self.controller.search.request_open(None)
+        job = next(job for job in self.tasks.jobs if job.category == TaskCategory.PLUGIN)
+        job.on_failure("broken metadata")
+        self.tasks.finish(TaskCategory.SEARCH)
+        self.assertIn("broken metadata", self.controller.plugins.problems[0])
+        self.assertFalse(self.controller.plugin_refresh.loading)
+        self.assertIsNone(self.controller.search.pending)
+        self.launch.assert_not_called()
+
+    def test_shutdown_discards_a_late_discovery(self):
+        self.controller.plugin_refresh.close()
+        self.tasks.finish(TaskCategory.PLUGIN)
+        self.assertEqual(self.controller.plugins.plugins, [])
+
+
 class PluginUiTest(LauncherTest):
     def setUp(self):
         config = PluginConfig("fake", enabled=True, keywords=("fk",))
@@ -145,18 +230,6 @@ class PluginUiTest(LauncherTest):
         self.tasks.finish(plugin_tasks)
         self.assertEqual(self.plugin.contexts[-1].options["count"], 7)
         self.assertFalse(scheduler.is_refreshing("fake"))
-
-    def test_cached_forms_are_prepared_on_the_plugin_worker(self):
-        from winlauncher.ui.plugins import PluginScheduler
-
-        host = self.controller.plugins
-        scheduler = PluginScheduler(host, self.tasks, lambda: self.controller.settings)
-        self.addCleanup(scheduler.close)
-        with patch.object(host, "prepare_cached") as prepare:
-            scheduler.start()
-            prepare.assert_not_called()
-            self.tasks.finish(TaskCategory.PLUGIN)
-            prepare.assert_called_once_with()
 
     def test_offline_pause_skips_automatic_refresh_but_allows_manual_and_resumes(self):
         scheduler = self.controller.plugin_refresh

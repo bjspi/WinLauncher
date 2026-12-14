@@ -18,7 +18,6 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QPoint, Qt
-from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QWidget
 
 from winlauncher.__main__ import _create_application
@@ -61,9 +60,6 @@ os.chdir(_screen_folder)
 app = _create_application()
 os.chdir(_working_folder)
 shutil.rmtree(_screen_folder)  # Qt read it while starting.
-# Windows finds symbols such as ↵ and ★ in other fonts; Qt's own font list needs telling.
-for _family in {"Segoe UI", app.font().family()}:
-    QFont.insertSubstitutions(_family, ["Segoe UI Symbol", "Segoe UI Emoji"])
 _set_visible = QWidget.setVisible
 
 

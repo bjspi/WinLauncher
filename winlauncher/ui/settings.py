@@ -14,7 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -138,6 +138,9 @@ class SettingsDialog(QDialog):
         # Built with the first plugin page shown; see `plugin_pages`.
         self._plugin_pages: PluginPages | None = None
         self.plugins = plugins
+        self._requested_plugin_page = ""
+        if plugins is not None and plugins.loading:
+            plugins.loaded.connect(self._plugins_loaded)
         self.plugin_folder = plugin_folder
         self.plugin_sources = plugin_sources
         self._build_navigation()
@@ -159,12 +162,8 @@ class SettingsDialog(QDialog):
         # A page is built when it is first shown: building all of them took most
         # of a second. Saving reads only built pages; the others keep `original`.
         self._built: set[int] = set()
-        for spec in self._specs:
-            item = QListWidgetItem(spec.title)
-            if isinstance(spec.icon, QIcon):
-                item.setIcon(spec.icon)
-            self.nav.addItem(item)
-            self.pages.addWidget(QWidget())
+        for row, spec in enumerate(self._specs):
+            self._insert_page(row, spec)
         self._use_theme_icons()
         theme().changed.connect(self._use_theme_icons)
         self.nav.currentRowChanged.connect(self._show_row)
@@ -173,6 +172,13 @@ class SettingsDialog(QDialog):
         self.search.active_changed.connect(lambda active: self.nav.setVisible(not active))
         self.search.chosen.connect(self._open_setting)
         QShortcut(QKeySequence.StandardKey.Find, self, self.search.focus)
+
+    def _insert_page(self, row: int, spec: PageSpec) -> None:
+        item = QListWidgetItem(spec.title)
+        if isinstance(spec.icon, QIcon):
+            item.setIcon(spec.icon)
+        self.nav.insertItem(row, item)
+        self.pages.insertWidget(row, QWidget())
 
     def _build_frame(self) -> None:
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
@@ -234,7 +240,7 @@ class SettingsDialog(QDialog):
                     PLUGINS,
                     "Chats and contacts from other programs as results: install them here. "
                     "Each plugin's switch, keywords and options are on its own page below.",
-                    lambda: self.plugin_pages.sections,
+                    self._plugin_sections,
                 ),
                 *self._plugin_specs(),
             ]
@@ -308,6 +314,27 @@ class SettingsDialog(QDialog):
             ),
         ]
 
+    def _plugin_sections(self) -> list[QWidget]:
+        if self.plugins.loading:
+            return [QLabel("Loading plugins…")]
+        return self.plugin_pages.sections
+
+    def _plugins_loaded(self) -> None:
+        """Insert plugin pages without losing edits on pages already open."""
+        requested = self._requested_plugin_page
+        row = self._row(PLUGINS)
+        specs = self._plugin_specs()
+        self._specs[row + 1 : row + 1] = specs
+        self._built = {i if i <= row else i + len(specs) for i in self._built}
+        with QSignalBlocker(self.nav):
+            for index, spec in enumerate(specs, start=row + 1):
+                self._insert_page(index, spec)
+        self._built.discard(row)  # Replace the loading message on first use.
+        self._show_row(self.nav.currentRow())
+        if requested:
+            self.show_page(requested)
+        self.search.refresh()
+
     def _plugin_specs(self) -> list[PageSpec]:
         """A page per loaded plugin, holding its card."""
         from winlauncher.ui.plugin_settings import plugin_icon  # It builds on this module.
@@ -344,6 +371,7 @@ class SettingsDialog(QDialog):
 
     def _show_row(self, row: int) -> None:
         if row >= 0:
+            self._requested_plugin_page = ""
             self._build_page(row)
             self.pages.setCurrentIndex(row)
             self._show_plugin_rows(row)
@@ -424,6 +452,8 @@ class SettingsDialog(QDialog):
     @property
     def plugin_pages(self) -> PluginPages | None:
         """The plugin pages' widgets, built at first use; None without plugins."""
+        if self.plugins is not None and self.plugins.loading:
+            return None
         if self._plugin_pages is None and self.plugins is not None:
             from winlauncher.ui.plugin_settings import PluginPages  # It builds on this module.
 
@@ -540,10 +570,14 @@ class SettingsDialog(QDialog):
 
     def show_page(self, title: str) -> None:
         """Open the page with this title, such as Search folders, in any case."""
+        self._requested_plugin_page = ""
         for row in range(self.nav.count()):
             if self.nav.item(row).text().casefold() == title.casefold():
                 self.nav.setCurrentRow(row)
                 return
+        if self.plugins is not None and self.plugins.loading:
+            self.nav.setCurrentRow(self._row(PLUGINS))
+            self._requested_plugin_page = title
 
     def _websites_page(self) -> list[QWidget]:
         self.websites = WebsiteList(self.original.websites, self.website_icons)

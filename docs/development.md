@@ -196,11 +196,16 @@ Python memory for this corpus; cache preparation runs on a background worker.
 ### Startup and crashes in the log
 
 - `Startup timings: imports=3180ms application=90ms launcher_repair=40ms
-  settings_catalog=30ms plugins=1400ms window=300ms services=200ms first_idle=500ms
-  total=5940ms uptime=54s`. `imports` reaches back to the process's creation, and
+  settings_keyboard=10ms catalog=20ms window=300ms services=200ms first_idle=500ms
+  total=4340ms uptime=54s`. `imports` reaches back to the process's creation, and
   `uptime` tells a slow WinLauncher from Windows starting it late after a boot.
-- `Plugins found: ... entry_points_ms=900 total_ms=1400` and `Plugin file imported:
-  ... elapsed_ms=120` split the `plugins` phase.
+- `settings_keyboard` ends when the listener thread has started. Its own
+  `Keyboard ready` line reports when the shortcuts are registered. For a recognized
+  shortcut, `Show requested` includes the wait for the UI thread in `dispatch_ms`.
+- `Plugin startup finished: total_ms=...` measures the background work including
+  reading and preparing cached results. `Plugins found: ... entry_points_ms=900
+  total_ms=1400` and `Plugin file imported: ... elapsed_ms=120` break down discovery.
+  Plugin startup overlaps other work and can finish after `first_idle`.
 - The initial full scan runs in the background and can outlast `first_idle`.
   Each full scan logs `Full scan preparation` with separate times for Store apps,
   Windows tools and the registry. Each `Full scan root` line gives the root path,

@@ -29,7 +29,7 @@ from winlauncher.catalog.model import ItemKind
 from winlauncher.platform.gesture import ViewKind
 from winlauncher.plugins.api import Plugin, PluginError
 from winlauncher.plugins.host import PluginHost, PluginSearch
-from winlauncher.plugins.search import PluginQuery, merge_hits, plugin_query
+from winlauncher.plugins.search import PluginQuery, configured_keyword, merge_hits, plugin_query
 from winlauncher.search.commands import CommandHit, search_commands
 from winlauncher.search.native_engine import native_availability
 from winlauncher.search.query import SearchQuery
@@ -120,11 +120,30 @@ class SearchSession(QObject):
         self.prefetch_later.setInterval(PREFETCH_INTERVAL_MS)
         self.prefetch_later.timeout.connect(self.prefetch_start_list)
 
+    def plugins_loaded(self, plugins: PluginHost) -> None:
+        """Reparse early input once the plugin targets and live search modes are known."""
+        waiting = self._waiting_for_keyword()
+        self.plugins = plugins
+        if not self.window.isVisible() or not self.window.query.text().strip():
+            return
+        if not self._uses_keywords():
+            return
+        if waiting and self.pending is not None:
+            targets = plugins.keywords(self.settings().plugins)
+            if plugin_query(self.window.query.text(), targets) is None:
+                self.pending = None  # The requested plugin failed to load or lost this route.
+        self.run()
+
+    def _uses_keywords(self) -> bool:
+        return (
+            self.window.scope is None and self.window.kind is None and not self.window.explorer_mode
+        )
+
     def current_query(self) -> LauncherQuery:
         """The query as typed, with the filter buttons applied unless `type:` was typed."""
         if (help := help_query(self.window.query.text())) is not None:
             return help
-        if self.window.scope is None and self.window.kind is None and not self.window.explorer_mode:
+        if self._uses_keywords():
             text = self.window.query.text()
             if self.plugins is not None:
                 keywords = self.plugins.keywords(self.settings().plugins)
@@ -177,6 +196,10 @@ class SearchSession(QObject):
     def run(self) -> None:
         self.debounce.stop()
         self._abandon_running()
+        if self._waiting_for_keyword():
+            self.displayed_query = None
+            self.window.show_loading_plugins()
+            return
         try:
             query = self.current_query()
         except ValueError as exc:
@@ -192,6 +215,12 @@ class SearchSession(QObject):
         )
         if (live := self._live_plugin()) is not None:
             self.live_timeout.start(live.search_timeout_ms)
+
+    def _waiting_for_keyword(self) -> bool:
+        """Keep Enter for the plugin instead of opening a coincidentally named file."""
+        if self.plugins is not None or not self._uses_keywords():
+            return False
+        return configured_keyword(self.window.query.text(), self.settings().plugins)
 
     def _live_timed_out(self) -> None:
         if self.running is None or (live := self._live_plugin()) is None:

@@ -87,6 +87,11 @@ class SettingsSearch(QObject):
         self.field.setFocus(Qt.FocusReason.ShortcutFocusReason)
         self.field.selectAll()
 
+    def refresh(self) -> None:
+        """Rebuild visible matches when new pages change navigation row numbers."""
+        if self.active:
+            self._search(self.field.text())
+
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         """In the field, Enter opens the selected match, Esc clears typed text first and
         Down moves into the results. Enter never reaches the dialog's Save button.

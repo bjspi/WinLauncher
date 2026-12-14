@@ -71,7 +71,7 @@ class LauncherTest(unittest.TestCase):
     def setUp(self):
         self.start_launcher()
 
-    def start_launcher(self, *, files=(), plugins=(), configs=()):
+    def start_launcher(self, *, files=(), plugins=(), configs=(), load_plugins=True):
         self.addCleanup(gc.collect)  # Runs last: frees this test's Qt objects right here.
         # A virus scanner or the search indexer may still hold the fresh catalog for a
         # moment; a folder left in %TEMP% then is no failure of the test.
@@ -95,9 +95,6 @@ class LauncherTest(unittest.TestCase):
         with (
             patch("winlauncher.ui.controller.BackgroundTasks", DeferredTasks),
             patch("winlauncher.ui.updater.ReleaseUpdater.start_watching"),
-            patch(
-                "winlauncher.ui.controller.discover_plugins", return_value=Discovery(list(plugins))
-            ),
             patch("winlauncher.ui.platform_events.FolderWatch.start"),
             patch("winlauncher.ui.tray.QSystemTrayIcon.isSystemTrayAvailable", return_value=False),
         ):
@@ -112,6 +109,11 @@ class LauncherTest(unittest.TestCase):
         self.controller.folders.timer.stop()
         self.controller.window.show()
         self.tasks: DeferredTasks = self.controller.tasks
+        self.discover = patch(
+            "winlauncher.ui.plugins.discover_plugins", return_value=Discovery(list(plugins))
+        ).start()
+        if load_plugins:
+            self.tasks.finish(TaskCategory.PLUGIN)
         self.tasks.finish(TaskCategory.INDEX)
         self.tasks.finish(TaskCategory.SEARCH)
         self.window = self.controller.window

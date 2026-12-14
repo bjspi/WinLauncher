@@ -189,9 +189,10 @@ of the program may trust what it declares:
 - Refresh, commands and `open` run on worker threads, and those are daemons: a plugin
   stuck in a network call delays only other plugin work and never keeps WinLauncher
   from quitting. A stuck `open` delays only opening other plugin items.
-- Importing your plugin and creating its class run on the GUI thread at every start,
-  before the shortcut works. An exception or `sys.exit()` there skips the plugin, but
-  a slow import delays WinLauncher, so import heavy packages inside `refresh`.
+- WinLauncher imports plugins and creates their instances on a background worker
+  once per start. Keep imports and constructors free of GUI calls. The search bar
+  works while plugins load. A slow import delays the other plugins, so import
+  heavy packages inside `refresh`. An exception or `sys.exit()` skips the plugin.
 - All plugins share WinLauncher's process. A crash in native code, such as a C
   extension or a DLL, ends all of WinLauncher; the next start writes the stacks of
   its threads to `winlauncher.log`.

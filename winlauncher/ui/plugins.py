@@ -14,6 +14,7 @@ import time
 import zlib
 from collections.abc import Callable, Sequence
 from functools import partial
+from pathlib import Path
 
 from PySide6.QtCore import QObject, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPainterPath, QPixmap
@@ -29,7 +30,8 @@ from winlauncher.plugins.api import (
     PluginOption,
 )
 from winlauncher.plugins.config import PluginConfig
-from winlauncher.plugins.host import CommandDialogs, PluginHost
+from winlauncher.plugins.host import CommandDialogs, PluginCatalog, PluginHost
+from winlauncher.plugins.registry import Discovery, discover_plugins
 from winlauncher.plugins.search import PluginHit
 from winlauncher.settings import Settings
 from winlauncher.ui.dialogs import run_modal
@@ -52,6 +54,7 @@ class PluginScheduler(QObject):
 
     items_changed = Signal()  # A refresh or command finished; its items may differ.
     status_changed = Signal()  # A refresh started or finished, for the Settings page.
+    loaded = Signal()  # Discovery finished, including when there were no plugins.
 
     def __init__(
         self,
@@ -68,23 +71,43 @@ class PluginScheduler(QObject):
         self._applied: dict[str, PluginConfig] = {}  # Each plugin's settings at the last apply().
         self._changed_while_running: set[str] = set()
         self._closed = False
+        self.loading = False
+        self._refresh_requested = False
         self._checking_internet = False
         self._internet_was_offline = False
         self._internet_timer = QTimer(self)
         self._internet_timer.setInterval(INTERNET_CHECK_INTERVAL_MS)
         self._internet_timer.timeout.connect(self._check_internet)
 
-    def start(self) -> None:
+    def start(self, folder: Path) -> None:
+        """Let Qt handle queued startup shortcuts before submitting plugin imports."""
+        self.loading = True
+        QTimer.singleShot(0, self, partial(self._begin_loading, folder, self.settings()))
+
+    def _begin_loading(self, folder: Path, settings: Settings) -> None:
+        if self._closed:
+            return
         self._check_internet()
         self._internet_timer.start()
-        if self.host.load_cached():
-            self.tasks.submit(
-                TaskCategory.PLUGIN,
-                self.host.prepare_cached,
-                lambda _result: None,
-                partial(logger.warning, "Cached plugin items not prepared: %s"),
-            )
+        self.tasks.submit(
+            TaskCategory.PLUGIN,
+            partial(_load_plugins, self.host, folder, settings),
+            self._loaded,
+            self._load_failed,
+        )
+
+    def _load_failed(self, message: str) -> None:
+        self._loaded(self.host.prepare(Discovery(problems=[f"Could not load plugins: {message}"])))
+
+    def _loaded(self, catalog: PluginCatalog) -> None:
+        if self._closed:
+            return
+        self.host.catalog = catalog
+        self.loading = False
         self.apply()
+        if self._refresh_requested:
+            self.refresh_all()
+        self.loaded.emit()
 
     @property
     def paused_offline(self) -> bool:
@@ -167,6 +190,9 @@ class PluginScheduler(QObject):
                     )
 
     def refresh_all(self) -> None:
+        if self.loading:
+            self._refresh_requested = True
+            return
         for plugin in self.host.plugins:
             self.refresh(plugin.id)
 
@@ -299,6 +325,19 @@ class PluginScheduler(QObject):
         for cancel in self._running.values():
             cancel.set()
         self.questions.close()
+
+
+def _load_plugins(host: PluginHost, folder: Path, settings: Settings) -> PluginCatalog:
+    """Keep the live host empty while third-party code and cached items load."""
+    started = time.perf_counter()
+    host.forget_removed_copies(settings.plugin_copies)
+    active = [Path(path) for path in settings.active_plugins]
+    found = discover_plugins([folder], active, copies=settings.plugin_copies)
+    catalog = host.prepare(found)
+    if catalog.load_cached():
+        catalog.prepare_cached()
+    logger.info("Plugin startup finished: total_ms=%.0f", (time.perf_counter() - started) * 1000)
+    return catalog
 
 
 class Questions(QObject):

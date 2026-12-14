@@ -133,6 +133,9 @@ manual plugin actions bypass it. Connectivity recovery reschedules enabled plugi
 
 `SettingsDialog` builds General at startup and builds each other page when
 selected. Searching settings explicitly builds all pages to index their labels.
+During plugin discovery the Plugins page shows a loading message. When discovery
+finishes, the dialog inserts the individual plugin pages, shifts the indices of
+already built pages and refreshes any visible settings search without losing edits.
 Looking up an unknown attribute has no effect on page construction.
 `read_settings()` starts with the saved settings and applies values from built
 pages only. `SettingsEdits` flushes pending edits on close and reports invalid
@@ -386,6 +389,14 @@ against the Python loop and exercise every extension entry point.
 
 ## Search plugins
 
+`PluginScheduler` queues discovery after keyboard dispatch on the first event
+loop turn. A plugin worker imports modules, creates instances and prepares their
+cached listings in a separate `PluginCatalog`. The GUI thread publishes it on the
+shared `PluginHost` in one assignment, applies the latest settings and handles
+any manual refresh requested meanwhile. `SearchSession` handles local searches
+until the catalog arrives, then reinterprets the current query, including live
+plugin keywords. The controller also asks answer plugins about the current text.
+
 `plugins/` imports neither Qt nor Win32. `discover_plugins` loads every plugin of
 the own plugins folder, then each plugin folder the user activated in a local
 source, each `plugin.py` as a module of its own named after its folder; nothing
@@ -418,8 +429,8 @@ named Anna ranks like a file named Anna and the scores can be merged. Its two
 costs are kept off the keystroke exactly as the catalog keeps them off: the
 normalized spellings, word forms and fuzzy layouts of an item are prepared once
 per refresh (`SearchableItem`, built in `_set` only when the items are new ones).
-Cached items defer the word forms and layouts to a plugin worker after startup;
-searching before that finishes computes them on demand. Fuzzy scoring keeps word
+The plugin worker prepares the same forms for cached items before publication.
+Fuzzy scoring keeps word
 starts and letter positions per name and visits only matching letter positions.
 A candidate stream mirroring the candidate SQL uses a substring test for a literal
 term and successive `str.find` calls for a fuzzy one, avoiding regex backtracking.
@@ -534,7 +545,10 @@ settings cancels the running job, drops queued repairs and schedules a full scan
 The scheduler coalesces descendant changes within a folder while retaining
 queued work below separately configured roots. UI-only settings restart nothing.
 
-The keyboard listener thread runs a Windows message loop with a `WH_KEYBOARD_LL`
+After reading settings, `KeyboardCapture` starts the listener before catalog and
+window initialization. `KeyboardInput` drains the same queue once the bar is ready.
+Qt receives explicit Windows symbol font fallbacks so startup can skip measuring
+sample text at every size. The keyboard listener runs a Windows message loop with a `WH_KEYBOARD_LL`
 hook and the Ctrl+Alt+Space hotkey. Its callback reads a cached Explorer context
 maintained by a separate COM apartment thread and queues `KeyboardIntent` values.
 
