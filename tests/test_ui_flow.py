@@ -7,10 +7,13 @@ import threading
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import pywintypes
+import win32api
+import win32con
 from PySide6.QtCore import QEvent, QLocale, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QSignalSpy, QTest
@@ -424,6 +427,55 @@ class SearchFlowTest(LauncherTest):
         c.folders.drain()
         self.assertIsNone(self.indexing.running)
         self.assertFalse(self.indexing.dirty_files)
+
+    def test_only_full_scans_lower_worker_priority(self) -> None:
+        thread = win32api.GetCurrentThread()
+        with (
+            patch("win32process.SetThreadPriority") as priority,
+            patch("winlauncher.catalog.indexer.time.thread_time", return_value=0.0) as cpu,
+        ):
+            self.indexing.request_folder(self.root)
+            self.tasks.finish(TaskCategory.INDEX)
+            self.indexing.mark_file_dirty(self.root / "missing.txt")
+            self.indexing.run_pending()
+            self.tasks.finish(TaskCategory.INDEX)
+            priority.assert_not_called()
+            cpu.assert_not_called()
+
+            self.indexing.request_full()
+            self.tasks.finish(TaskCategory.INDEX)
+        self.assertEqual(
+            priority.call_args_list,
+            [
+                call(thread, win32con.THREAD_MODE_BACKGROUND_BEGIN),
+                call(thread, win32con.THREAD_MODE_BACKGROUND_END),
+            ],
+        )
+
+    def test_failed_full_scan_restores_worker_priority(self) -> None:
+        self.indexing.request_full()
+        with (
+            patch("win32process.SetThreadPriority") as priority,
+            patch.object(self.indexing.indexer, "scan", side_effect=OSError("scan failed")),
+            self.assertRaisesRegex(OSError, "scan failed"),
+        ):
+            self.tasks.finish(TaskCategory.INDEX)
+        priority.assert_called_with(
+            win32api.GetCurrentThread(), win32con.THREAD_MODE_BACKGROUND_END
+        )
+
+    def test_full_scan_survives_unavailable_background_mode(self) -> None:
+        (self.root / "report.txt").touch()
+        self.indexing.request_full()
+        with (
+            patch("win32process.SetThreadPriority", side_effect=pywintypes.error) as priority,
+            self.assertLogs("winlauncher.platform.background", level="WARNING"),
+        ):
+            self.tasks.finish(TaskCategory.INDEX)
+        priority.assert_called_once_with(
+            win32api.GetCurrentThread(), win32con.THREAD_MODE_BACKGROUND_BEGIN
+        )
+        self.assertEqual(self.indexing.catalog_count, 2)
 
     def test_full_scan_logs_preparation_roots_and_total_time(self):
         (self.root / "ignored.lnk").touch()

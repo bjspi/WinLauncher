@@ -184,6 +184,10 @@ One scan is split along its responsibilities:
   from `os.scandir` before path construction and metadata lookup. Even excluded
   names can mark a code project. Application sources keep their exemption from
   file patterns. Ranking rules run during indexing only if a rule can ignore items.
+- For full scans, `_ScanPacer` compares the worker's `time.thread_time()` with
+  elapsed time at visit boundaries about every 50 ms, including excluded entries.
+  When CPU usage exceeds the target, it waits on the cancellation event for the
+  remaining time, at most 50 ms. All pauses precede the live SQLite write transaction.
 - `catalog/long_paths.py` gives every `stat`/`lstat`/`scandir` call the
   extended-length form for paths of 240 characters or more and turns entry paths
   back into ordinary ones, so the catalog never stores the `\\?\` prefix.
@@ -538,9 +542,15 @@ abandoned searches by identity, and implements the Enter contract: Enter opens a
 result of the query currently typed, waiting for its results when necessary.
 Hidden windows do not rerun searches.
 
-`IndexScheduler` runs one index job at a time. Pending work is prioritized: a full
-scan, then the broadest dirty folder, then a batch of changed files. Repairs never
-postpone the single-shot periodic full scan. While an Explorer-scoped session is
+`IndexScheduler` runs one index job at a time. For a full scan it uses
+`platform/background.py` to enter Windows thread background mode from application
+preparation through publication. It leaves that mode before the worker takes
+another job, even on cancellation or failure. If Windows declines the request,
+the scan still runs with CPU pacing.
+
+The scheduler runs a pending full scan first, then the broadest dirty folder,
+then a batch of changed files. Repairs never postpone the single-shot periodic
+full scan. While an Explorer-scoped session is
 visible, full scans wait so its temporary snapshot survives. Changing indexing
 settings cancels the running job, drops queued repairs and schedules a full scan.
 The scheduler coalesces descendant changes within a folder while retaining

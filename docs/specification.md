@@ -106,6 +106,15 @@ changes trigger subtree refreshes, and the default periodic full
 refresh interval is 1,800 seconds; it only repairs events the folder watcher missed. The interval is configurable from 30 to 86,400
 seconds after the previous full scan completes. Requests queue behind running scans;
 partial repairs cannot postpone the periodic full-scan deadline.
+
+Startup, periodic and manually requested full scans ask Windows to lower the scan
+thread's CPU and disk I/O priority. While walking folders and checking registered
+applications, a full scan targets about 60% of one logical processor. Short,
+cancellable pauses account for time already spent waiting for I/O. This is an
+average target during traversal. Preparation and atomic publication can briefly
+use more CPU. Searches, folder repairs and exact-file updates keep their usual
+priority and have no such pauses.
+
 Only full scans show an activity line in the bar. While walking the search folders
 and checking registered applications, the counter updates about every 200 ms as
 entries are visited. It includes excluded entries, even if an entire listing is

@@ -22,6 +22,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from winlauncher.catalog.indexer import CatalogIndexer
 from winlauncher.catalog.model import ScanReport, is_within
 from winlauncher.catalog.store import CatalogStore
+from winlauncher.platform.background import background_thread
 from winlauncher.platform.shell import (
     application_root_paths,
     indexed_application_roots,
@@ -207,9 +208,10 @@ class IndexScheduler(QObject):
         return applications
 
     def _work(self, job: IndexJob, settings: Settings) -> tuple[ScanReport, int]:
-        started = time.perf_counter()
-        full = job.kind == IndexJobKind.FULL
-        applications = self._prepare_applications(settings) if full else ()
+        if job.kind == IndexJobKind.FULL:
+            with background_thread():
+                return self._full_scan(job, settings)
+
         roots = indexed_application_roots(settings)
         if job.kind == IndexJobKind.FILES:
             report = self.indexer.refresh_files(
@@ -217,24 +219,30 @@ class IndexScheduler(QObject):
             )
         else:
             report = self.indexer.scan(
-                settings,
-                scope=job.folder,
-                application_roots=roots,
-                applications=applications,
-                cancel=job.cancel,
-                progress=self.progress.emit if full else None,
+                settings, scope=job.folder, application_roots=roots, cancel=job.cancel
             )
+        return report, self.store.count()
+
+    def _full_scan(self, job: IndexJob, settings: Settings) -> tuple[ScanReport, int]:
+        started = time.perf_counter()
+        applications = self._prepare_applications(settings)
+        report = self.indexer.scan(
+            settings,
+            application_roots=indexed_application_roots(settings),
+            applications=applications,
+            cancel=job.cancel,
+            progress=self.progress.emit,
+        )
         count = self.store.count()
-        if full:
-            logger.info(
-                "Full scan: entries=%d skipped=%d errors=%d cancelled=%s scan_ms=%.0f total_ms=%.0f",
-                report.entries,
-                report.skipped,
-                len(report.errors),
-                report.cancelled,
-                report.elapsed * MILLISECONDS_PER_SECOND,
-                (time.perf_counter() - started) * MILLISECONDS_PER_SECOND,
-            )
+        logger.info(
+            "Full scan: entries=%d skipped=%d errors=%d cancelled=%s scan_ms=%.0f total_ms=%.0f",
+            report.entries,
+            report.skipped,
+            len(report.errors),
+            report.cancelled,
+            report.elapsed * MILLISECONDS_PER_SECOND,
+            (time.perf_counter() - started) * MILLISECONDS_PER_SECOND,
+        )
         return report, count
 
     # Results ------------------------------------------------------------------

@@ -46,6 +46,8 @@ IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003  # Junctions.
 IO_REPARSE_TAG_SYMLINK = 0xA000000C
 SCAN_BATCH_SIZE = 500
 PROGRESS_INTERVAL_SECONDS = 0.2
+FULL_SCAN_CPU_SHARE = 0.60  # Fraction of one logical processor during traversal.
+CPU_SAMPLE_SECONDS = 0.05
 # An Explorer folder outside every search folder, such as C:\\ or a large share, is
 # scanned for matches in its subfolders up to this many entries, then left as it is.
 OUTSIDE_SCOPE_ENTRY_LIMIT = 20_000
@@ -222,6 +224,30 @@ class _ScanOutcome:
         return ScanReport(entries, self.skipped, tuple(self.errors), elapsed, cancelled)
 
 
+class _ScanPacer:
+    """Give other work CPU time without adding pauses to an already slow listing."""
+
+    def __init__(self, cancel: threading.Event):
+        self.cancel = cancel
+        self._started = time.perf_counter()
+        self._cpu = time.thread_time()
+
+    def pace(self) -> float:
+        """Return the time after any pause. Disk waits already count as time off."""
+        now = time.perf_counter()
+        elapsed = now - self._started
+        if elapsed < CPU_SAMPLE_SECONDS:
+            return now
+        cpu = time.thread_time()
+        delay = (cpu - self._cpu) / FULL_SCAN_CPU_SHARE - elapsed
+        if delay > 0:
+            self.cancel.wait(min(delay, CPU_SAMPLE_SECONDS))
+            now = time.perf_counter()
+        self._started = now
+        self._cpu = cpu
+        return now
+
+
 class _ScanSession:
     """Walks directories, applies the entry rules, and stages accepted items.
 
@@ -240,6 +266,7 @@ class _ScanSession:
         *,
         entry_limit: int | None = None,
         progress: ProgressCallback | None = None,
+        pacer: _ScanPacer | None = None,
     ):
         self.rules = _EntryRules(settings)
         self.rows = rows
@@ -247,6 +274,7 @@ class _ScanSession:
         self.visited = 0
         self.outcome = _ScanOutcome()
         self.progress = progress
+        self.pacer = pacer
         self._next_progress = self.outcome.started + PROGRESS_INTERVAL_SECONDS
         self.cancel = cancel
         self.nested_source_keys = nested_source_keys
@@ -266,15 +294,16 @@ class _ScanSession:
     def report(self, *, cancelled: bool) -> ScanReport:
         return self.outcome.report(self.rows.count, cancelled=cancelled)
 
-    def _record_visit(self) -> None:
+    def _begin_visit(self) -> bool:
         """Count work even when a long run of exclusions stages no rows."""
+        now = self.pacer.pace() if self.pacer is not None else time.perf_counter()
+        if self.cancelled or self.full:
+            return False
         self.visited += 1
-        if self.progress is None:
-            return
-        now = time.perf_counter()
-        if now >= self._next_progress:
+        if self.progress is not None and now >= self._next_progress:
             self.progress(self.visited)
             self._next_progress = now + PROGRESS_INTERVAL_SECONDS
+        return True
 
     def finish_staging(self) -> bool:
         """Write the last partial batch, then keep old rows the scan could not replace."""
@@ -314,9 +343,8 @@ class _ScanSession:
 
     def scan_applications(self, paths: Iterable[Path]) -> None:
         for path in paths:
-            if self.cancelled:
+            if not self._begin_visit():
                 return
-            self._record_visit()
             try:
                 item = self.rules.application_item(path)
             except OSError as exc:
@@ -370,9 +398,8 @@ class _ScanSession:
         try:
             with long_paths.scandir(folder) as entries:
                 for entry in entries:
-                    if self.cancelled or self.full:
+                    if not self._begin_visit():
                         break
-                    self._record_visit()
                     project = project or is_project_marker(entry.name)
                     if excluded and excluded(entry.name):
                         self.outcome.skip()
@@ -521,7 +548,9 @@ class CatalogIndexer:
         )
         with self.store.snapshot() as connection:
             rows = _StagedRows(self.store, connection)
-            session = _ScanSession(settings, rows, cancel, nested, progress=progress)
+            session = _ScanSession(
+                settings, rows, cancel, nested, progress=progress, pacer=_ScanPacer(cancel)
+            )
             for source in sources:
                 if session.cancelled:
                     break

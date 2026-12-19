@@ -138,6 +138,7 @@ class CatalogRepairTest(CatalogTest):
 
         with patch("winlauncher.catalog.indexer.time") as clock:
             clock.perf_counter.return_value = 0.0
+            clock.thread_time.return_value = 0.0
 
             @contextmanager
             def timed_listing(folder):
@@ -154,6 +155,58 @@ class CatalogRepairTest(CatalogTest):
 
         self.assertEqual(updates, [2, 5])
         self.assertEqual((report.entries, report.skipped), (1, 5))
+
+    def test_full_scan_counts_disk_waits_towards_its_cpu_budget(self) -> None:
+        for number in range(3):
+            self.file(f"{number}.skip")
+        settings = replace(self.settings, excluded_patterns=("*.skip",))
+        cancel = threading.Event()
+
+        with (
+            patch("winlauncher.catalog.indexer.time") as clock,
+            patch("winlauncher.catalog.indexer.PROGRESS_INTERVAL_SECONDS", 0),
+            patch.object(cancel, "wait") as pause,
+        ):
+            clock.perf_counter.return_value = clock.thread_time.return_value = 0.0
+
+            def advance_clock(visited: int) -> None:
+                if visited == 1:
+                    # Most of this interval went to disk I/O.
+                    clock.perf_counter.return_value = 0.20
+                    clock.thread_time.return_value = 0.03
+                elif visited == 2:
+                    pause.assert_not_called()
+                    # The next 60 ms were all CPU work, even with no rows staged.
+                    clock.perf_counter.return_value = 0.26
+                    clock.thread_time.return_value = 0.09
+
+            report = self.indexer.scan(settings, cancel=cancel, progress=advance_clock)
+
+        self.assertEqual(report.skipped, 3)
+        pause.assert_called_once()
+        self.assertAlmostEqual(pause.call_args.args[0], 0.04)
+
+    def test_cancellation_during_cpu_pause_preserves_catalog(self) -> None:
+        self.file("original.txt")
+        self.scan()
+        self.file("new.txt")
+        cancel = threading.Event()
+        with (
+            patch("winlauncher.catalog.indexer.time") as clock,
+            patch("winlauncher.catalog.indexer.PROGRESS_INTERVAL_SECONDS", 0),
+            patch.object(cancel, "wait", side_effect=lambda timeout: cancel.set()) as pause,
+        ):
+            clock.perf_counter.return_value = clock.thread_time.return_value = 0.0
+
+            def advance_clock(visited: int) -> None:
+                self.assertEqual(visited, 1)
+                clock.perf_counter.return_value = clock.thread_time.return_value = 0.10
+
+            report = self.indexer.scan(self.settings, cancel=cancel, progress=advance_clock)
+
+        pause.assert_called_once()
+        self.assertTrue(report.cancelled)
+        self.assertEqual(set(self.indexed()), {".", "original.txt"})
 
     def test_listing_filters_patterns_before_building_paths_and_keeps_project_markers(self):
         self.file("Photos/Café/IMAGE.JPG")
