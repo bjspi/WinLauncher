@@ -9,6 +9,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication
 
 from winlauncher.settings import Appearance, Settings, settings_from_json
@@ -16,6 +17,21 @@ from winlauncher.ui import theme as theme_module
 from winlauncher.ui.settings import SettingsDialog
 from winlauncher.ui.theme import DARK, LIGHT, colors, stylesheet, theme
 from winlauncher.ui.website_icons import WebsiteIcons
+
+READABLE_CONTRAST = 4.5  # WCAG AA for small text.
+
+
+def contrast(first: str, second: str) -> float:
+    def luminance(name: str) -> float:
+        color = QColor(name)
+        red, green, blue = (
+            part / 12.92 if part <= 0.04045 else ((part + 0.055) / 1.055) ** 2.4
+            for part in (color.redF(), color.greenF(), color.blueF())
+        )
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+    darker, lighter = sorted((luminance(first), luminance(second)))
+    return (lighter + 0.05) / (darker + 0.05)
 
 
 class ThemeTest(unittest.TestCase):
@@ -54,6 +70,17 @@ class ThemeTest(unittest.TestCase):
                 sheet = stylesheet(theme_colors)
                 self.assertNotIn("$", sheet)
                 self.assertIn((theme_module.ASSETS / theme_colors.combo_arrow).as_posix(), sheet)
+
+    def test_small_text_in_the_bar_is_readable(self):
+        for palette in (LIGHT, DARK):
+            for text, background in (
+                (palette.hint, palette.surface),
+                (palette.status, palette.surface),
+                (palette.faint, palette.surface),
+                (palette.muted, palette.selected),  # Ctrl+N on the selected row.
+            ):
+                with self.subTest(text=text, background=background):
+                    self.assertGreaterEqual(contrast(text, background), READABLE_CONTRAST)
 
     def test_settings_store_the_appearance_the_dialog_offers(self):
         self.assertEqual(Settings().appearance, Appearance.SYSTEM)

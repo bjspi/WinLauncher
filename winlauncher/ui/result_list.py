@@ -182,7 +182,10 @@ class ResultDelegate(QStyledItemDelegate):
             painter.setOpacity(MISSING_OPACITY)
         icon = QRect(row.left() + 16, row.center().y() - size // 2, size, size)
         self._icon(result.hit).paint(painter, icon)
-        shortcut_width = self._paint_shortcut(painter, row, index.row(), result.pinned)
+        # The selected row's background needs a stronger hint to stay readable.
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hint = colors().muted if selected else colors().hint
+        shortcut_width = self._paint_shortcut(painter, row, index.row(), result.pinned, hint)
         left = icon.right() + 14
         text = QRect(left, row.top(), row.right() - left - shortcut_width - 8, row.height())
         baseline = text.top() + 41 if self.rows.two_lines else text.center().y() + 6
@@ -297,7 +300,9 @@ class ResultDelegate(QStyledItemDelegate):
         text = QFontMetrics(font).elidedText(folder, Qt.TextElideMode.ElideMiddle, area.width())
         painter.drawText(area.left(), baseline, text)
 
-    def _paint_shortcut(self, painter: QPainter, row: QRect, number: int, pinned: bool) -> int:
+    def _paint_shortcut(
+        self, painter: QPainter, row: QRect, number: int, pinned: bool, color: str
+    ) -> int:
         """Draw `Ctrl+N` and the favorite star at the right; return the width used."""
         shortcut = f"Ctrl+{number + 1}" if number < NUMBERED_ROWS else ""
         label = f"★  {shortcut}".strip() if pinned else shortcut
@@ -305,7 +310,7 @@ class ResultDelegate(QStyledItemDelegate):
             return 0
         font = QFont("Segoe UI", 10 if self.rows.two_lines else 8)
         painter.setFont(font)
-        painter.setPen(QColor(colors().hint))
+        painter.setPen(QColor(color))
         width = QFontMetrics(font).horizontalAdvance(label) + 24
         area = QRect(row.right() - width - 4, row.top(), width, row.height())
         painter.drawText(area, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, label)

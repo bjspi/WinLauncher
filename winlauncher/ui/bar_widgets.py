@@ -10,13 +10,16 @@ from PySide6.QtWidgets import (
     QLabel,
     QMenu,
     QSizePolicy,
-    QStyle,
     QToolButton,
     QWidget,
 )
 
 from winlauncher.calculator import Calculation, calculate
 from winlauncher.catalog.model import ItemKind
+from winlauncher.ui.theme import colors
+from winlauncher.ui.widgets import line_icon
+
+KIND_ICONS = {ItemKind.FILE: "file", ItemKind.FOLDER: "folder", ItemKind.APP: "apps"}
 
 
 class ElidedLabel(QLabel):
@@ -154,17 +157,11 @@ class KindFilters(QObject):
             self.actions[kind] = action
 
     def add_buttons(self, row: QHBoxLayout, window: QWidget) -> None:
-        for number, (kind, label, icon) in enumerate(
-            (
-                (ItemKind.FILE, "Files", QStyle.StandardPixmap.SP_FileIcon),
-                (ItemKind.FOLDER, "Folders", QStyle.StandardPixmap.SP_DirIcon),
-                (ItemKind.APP, "Apps", QStyle.StandardPixmap.SP_ComputerIcon),
-            ),
-            1,
+        for number, (kind, label) in enumerate(
+            ((ItemKind.FILE, "Files"), (ItemKind.FOLDER, "Folders"), (ItemKind.APP, "Apps")), 1
         ):
             button = QToolButton()
             button.setObjectName("kindFilter")
-            button.setIcon(window.style().standardIcon(icon))
             button.setCheckable(True)
             button.setAccessibleName(f"{label} only")
             button.setToolTip(f"{label} only (Alt+{number}); click again for All")
@@ -175,6 +172,11 @@ class KindFilters(QObject):
             self.buttons[kind] = button
             QShortcut(QKeySequence(f"Alt+{number}"), window).activated.connect(button.click)
         QShortcut(QKeySequence("Alt+0"), window).activated.connect(lambda: self.chosen.emit(None))
+        self.use_theme_icons()
+
+    def use_theme_icons(self) -> None:
+        for kind, button in self.buttons.items():
+            button.setIcon(line_icon(KIND_ICONS[kind], colors().muted))
 
     def reflect(self, kind: ItemKind | None) -> None:
         self.actions[kind].setChecked(True)

@@ -37,7 +37,7 @@ or searches the folder you are in when you simply start typing in Explorer.
 | 🧮 **Built-in calculator** | Type `200 + 10%`, `sqrt(2)` or `hex(255)` and the result appears above the search results; <kbd>Enter</kbd> copies it. |
 | 🌐 **Website keywords** | Define a title, keyword and URL in Settings → Websites. `az headphones` searches Amazon; `yt Python tutorial` searches YouTube. |
 | 💬 **Search plugins** | Chats, contacts and records of other programs as results, opened by a deep link into their app. `tg anna` puts your Telegram chats on top without hiding files, `@tg anna` answers from Telegram alone. Install them from [WinLauncher-Plugins](https://github.com/bjspi/WinLauncher-Plugins), your team's repository or a local folder, right in Settings ([more](#-search-plugins)). |
-| 🖱️ **Your own menu commands** | Right-click a folder → **Open in Windows Terminal** or **Open Command Prompt here**, or add any command line of your own in Settings → Context menu. |
+| 🖱️ **Your own menu commands** | Right-click a folder → **Open in Windows Terminal** or **Open Command Prompt here**, or add any command line of your own in Settings → Commands. |
 | 🎯 **Rich query language** | `type:`, `ext:`, `in:`, `path:`, `name:`, dates, sorting, `!exclusions` and more, colored as you type; invalid values are underlined. |
 | 🚫 **Clean results by default** | Skips `.git*`, caches (`__pycache__`, `.ruff_cache`, `.mypy_cache`, …), virtual environments under any name, `node_modules`, `build`, `dist`, Gradle folders and folders marked with `.nobackup`. |
 | 🔄 **Always current** | Watches your folders live; file changes refresh exactly that file, folder changes only their subtree. |
@@ -92,7 +92,7 @@ and replaces it, and your settings and catalog stay. You can
 a `winlauncher` command that starts without a console window:
 
 ```powershell
-pipx install "winlauncher[rust] @ git+https://github.com/bjspi/WinLauncher.git@v0.27.0"
+pipx install "winlauncher[rust] @ git+https://github.com/bjspi/WinLauncher.git@v0.28.0"
 winlauncher --show
 ```
 
@@ -177,7 +177,7 @@ itself, typed text once you pause typing; there is no Save button.
 Favicons load in the background directly from each site's
 `/favicon.ico`; unavailable icons use a globe.
 
-In **Settings → Context menu**, add your own entries to a result's right-click
+In **Settings → Commands**, add your own entries to a result's right-click
 menu: a title, a command line and whether it shows for folders, files or both.
 **Open in Windows Terminal** and **Open Command Prompt here** are included for
 folders by default:

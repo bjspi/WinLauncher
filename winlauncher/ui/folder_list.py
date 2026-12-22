@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import NamedTuple
 
 from PySide6.QtCore import QMimeData, Qt, Signal
 from PySide6.QtWidgets import (
@@ -23,6 +24,11 @@ from winlauncher.ui.widgets import FlowLayout, pick_path
 PATH_LIST_HEIGHT = 132
 DEPTH_CHOICES = 10  # Levels offered for a search folder; the file allows more.
 DEPTH_ROLE = Qt.ItemDataRole.UserRole + 1  # A search folder row's depth, None for all.
+
+
+class RemovedRow(NamedTuple):
+    row: int
+    item: QListWidgetItem  # It keeps the folder's path and depth.
 
 
 def dropped_folders(mime: QMimeData) -> list[Path]:
@@ -69,7 +75,8 @@ class PathList(QWidget):
     """An editable list of folders, without duplicate Windows path identities.
 
     Folders can be added with the button or dragged in from Explorer. Each row keeps
-    its path apart from its text, which subclasses may extend.
+    its path apart from its text, which subclasses may extend. Edits are saved at once,
+    so a removal can be undone until folders are added or the list is closed.
     """
 
     def __init__(self, paths: tuple[str, ...], accessible_name: str, parent=None):
@@ -87,11 +94,17 @@ class PathList(QWidget):
         self.list.folders_dropped.connect(self.add_folders)
         layout.addWidget(self.list)
         self.buttons = FlowLayout()  # Wraps in a narrow window instead of cutting labels.
-        add, remove = QPushButton("Add folder…"), QPushButton("Remove selected")
+        add = QPushButton("Add folder…")
+        self.remove = QPushButton("Remove selected")
+        self.undo = QPushButton("Undo remove")
         add.clicked.connect(self.add_folder)
-        remove.clicked.connect(self.remove_selected)
-        self.buttons.addWidget(add)
-        self.buttons.addWidget(remove)
+        self.remove.clicked.connect(self.remove_selected)
+        self.undo.clicked.connect(self.undo_remove)
+        for button in (add, self.remove, self.undo):
+            self.buttons.addWidget(button)
+        self._removals: list[list[RemovedRow]] = []  # The latest last.
+        self.list.itemSelectionChanged.connect(self._update_buttons)
+        self._update_buttons()
         layout.addLayout(self.buttons)
         for path in paths:
             self._add_row(path)
@@ -113,10 +126,28 @@ class PathList(QWidget):
             if path_key(folder) not in known:
                 known.add(path_key(folder))
                 self._add_row(str(folder))
+                self._removals.clear()  # Undoing could now list a folder twice.
+        self._update_buttons()
 
     def remove_selected(self) -> None:
-        for item in self.list.selectedItems():
-            self.list.takeItem(self.list.row(item))
+        rows = sorted(self.list.row(item) for item in self.list.selectedItems())
+        if not rows:
+            return
+        removed = [RemovedRow(row, self.list.takeItem(row)) for row in reversed(rows)]
+        self._removals.append(removed[::-1])
+        self._update_buttons()
+
+    def undo_remove(self) -> None:
+        """Put the folders removed last back in their places, selected."""
+        self.list.clearSelection()
+        for row, item in self._removals.pop():
+            self.list.insertItem(row, item)
+            item.setSelected(True)
+        self._update_buttons()
+
+    def _update_buttons(self) -> None:
+        self.remove.setEnabled(bool(self.list.selectedItems()))
+        self.undo.setVisible(bool(self._removals))
 
     def paths(self) -> tuple[str, ...]:
         return tuple(item.data(Qt.ItemDataRole.UserRole) for item in self._items())

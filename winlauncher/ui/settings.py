@@ -285,9 +285,10 @@ class SettingsDialog(QDialog):
             ),
             PageSpec(
                 "terminal",
-                "Context menu",
-                "Your own entries in a result's right-click menu, such as Open in Terminal. "
-                "Drag them to change their order.",
+                "Commands",
+                "Your own entries in a result's context menu, such as Open in Terminal; they can "
+                "also have a shortcut or appear in the Explorer search. Drag them to change "
+                "their order.",
                 self._menu_commands_page,
                 lambda settings: replace(settings, menu_commands=self.menu_commands.commands()),
             ),

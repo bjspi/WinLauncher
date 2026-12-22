@@ -227,7 +227,7 @@ dialog = settings_dialog()
 for page, name, height in (
     ("General", "settings", SETTINGS_HEIGHT),
     ("Search folders", "settings-folders", 660),
-    ("Shortcuts", "settings-shortcuts", 1060),
+    ("Shortcuts", "settings-shortcuts", 1310),
 ):
     dialog.resize(dialog.width(), height)
     dialog.nav.setCurrentItem(dialog.nav.findItems(page, Qt.MatchFlag.MatchExactly)[0])

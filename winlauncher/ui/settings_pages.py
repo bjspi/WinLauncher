@@ -224,7 +224,7 @@ class ExplorerPage:
         )
         card.add_row(
             "Explorer tool order",
-            "Commands enabled under Context menu can appear before or after direct folder "
+            "Tools enabled under Commands can appear before or after direct folder "
             "entries. Matches in subfolders follow both groups.",
             self.explorer_tool_order,
         )

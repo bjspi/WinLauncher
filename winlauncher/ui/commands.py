@@ -101,7 +101,7 @@ class CommandList(QWidget):
         super().__init__(parent)
         self.list = QListWidget()
         self.list.setObjectName("itemList")
-        self.list.setAccessibleName("Context menu commands")
+        self.list.setAccessibleName("Commands")
         self.list.setMinimumWidth(LIST_WIDTH)
         self.list.setSpacing(1)
         self.list.setIconSize(LIST_ICON_SIZE)

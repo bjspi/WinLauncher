@@ -20,6 +20,7 @@ from PySide6.QtCore import QMimeData, QTimer, QUrl
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QPlainTextEdit, QPushButton
 
+from winlauncher.catalog.model import FolderDepth
 from winlauncher.platform.git import release_changes
 from winlauncher.plugins.api import Choice, PluginOption
 from winlauncher.releases import Release
@@ -30,7 +31,7 @@ from winlauncher.ui.exclude_dialog import (
     PatternDialog,
     exclusion_candidates,
 )
-from winlauncher.ui.folder_list import PathList, dropped_folders
+from winlauncher.ui.folder_list import PathList, SearchFolderList, dropped_folders
 from winlauncher.ui.messages import MessageDialog
 from winlauncher.ui.plugin_dialogs import ChecklistDialog, FormDialog, choose_items, fill_form
 from winlauncher.ui.plugins import Questions
@@ -60,6 +61,35 @@ class FolderFeaturesTest(unittest.TestCase):
         paths = PathList((str(first).upper(),), "Search folders")
         paths.add_folders(dropped_folders(mime))
         self.assertEqual(paths.paths(), (str(first).upper(), str(second)))
+
+    def test_removed_folders_come_back_in_place_with_their_depths(self):
+        depths = (FolderDepth("D:\\B", 3),)
+        folders = SearchFolderList(("D:\\A", "D:\\B", "D:\\C", "D:\\D"), depths)
+        before = folders.paths()
+        self.assertFalse(folders.remove.isEnabled())
+        self.assertTrue(folders.undo.isHidden())
+        for rows in ((1, 3), (0,)):
+            folders.list.clearSelection()
+            for row in rows:
+                folders.list.item(row).setSelected(True)
+            self.assertTrue(folders.remove.isEnabled())
+            folders.remove.click()
+        self.assertEqual(folders.paths(), ("D:\\C",))
+        self.assertEqual(folders.depths(), ())
+        folders.undo.click()
+        self.assertFalse(folders.undo.isHidden())
+        folders.undo.click()
+        self.assertTrue(folders.undo.isHidden())
+        self.assertEqual(folders.paths(), before)
+        self.assertEqual(folders.depths(), depths)
+
+    def test_adding_a_folder_ends_undo_so_none_is_listed_twice(self):
+        folders = PathList(("D:\\A",), "Excluded directories")
+        folders.list.item(0).setSelected(True)
+        folders.remove.click()
+        folders.add_folders([Path("D:\\A")])
+        self.assertTrue(folders.undo.isHidden())
+        self.assertEqual(folders.paths(), ("D:\\A",))
 
     def test_pickers_block_only_their_window_so_quick_switch_can_type(self):
         from PySide6.QtCore import Qt

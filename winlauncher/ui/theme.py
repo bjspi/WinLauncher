@@ -38,7 +38,8 @@ class Colors:
     faint: str  # Result paths.
     fainter: str
     status: str
-    hint: str  # Shortcut hints and disabled text.
+    hint: str  # Shortcut hints.
+    disabled: str
     on_accent: str
     # The accent and its states.
     accent: str
@@ -104,10 +105,11 @@ LIGHT = Colors(
     secondary="#3a4049",
     muted="#5f6670",
     subtle="#6b727c",
-    faint="#7d848d",
+    faint="#6b727c",
     fainter="#8a919b",
-    status="#9aa0a8",
-    hint="#a3a9b1",
+    status="#6b727c",
+    hint="#6b727c",
+    disabled="#a3a9b1",
     on_accent="#ffffff",
     accent="#2f7de1",
     accent_hover="#2a72cf",
@@ -168,8 +170,9 @@ DARK = Colors(
     subtle="#9ea5ae",
     faint="#8f969f",
     fainter="#868d97",
-    status="#7c838d",
-    hint="#737a84",
+    status="#8a919b",
+    hint="#8a919b",
+    disabled="#737a84",
     on_accent="#ffffff",
     accent="#4a90e8",
     accent_hover="#5a9bec",
@@ -289,12 +292,12 @@ QPushButton:default { background: $accent; border-color: $accent_hover; color: $
 QPushButton:default:hover { background: $accent_hover; }
 QPushButton:default:pressed { background: $accent_pressed; }
 QPushButton:default:focus { border-color: $accent_strong; }
-QPushButton:disabled { color: $hint; }
+QPushButton:disabled { color: $disabled; }
 QCheckBox { spacing: 8px; }
 QCheckBox::indicator { width: 15px; height: 15px; border: 1px solid $checkbox_border; border-radius: 4px; background: $field; }
 QCheckBox::indicator:checked { background: $accent; border-color: $accent; image: url($check_mark); }
 QCheckBox::indicator:focus { border: 2px solid $accent; }
-QCheckBox:disabled { color: $hint; }
+QCheckBox:disabled { color: $disabled; }
 QComboBox { background: $field; border: 1px solid $button_border; border-radius: 8px; padding: 5px 10px; }
 QComboBox:hover { background: $button_hover; }
 QComboBox:focus { border-color: $accent; }
@@ -308,7 +311,7 @@ QTabBar::tab:focus { color: $accent; }
 QMenu { background: $menu; border: 1px solid $menu_border; padding: 4px; font-size: 9pt; }
 QMenu::item { padding: 7px 28px 7px 34px; border-radius: 4px; }
 QMenu::item:selected { background: $menu_selected; color: $text; }
-QMenu::item:disabled { color: $hint; }
+QMenu::item:disabled { color: $disabled; }
 QMenu::indicator { width: 16px; height: 16px; left: 10px; }
 QMenu::indicator:checked { image: url($menu_check); }
 QMenu::separator { height: 1px; background: $divider; margin: 4px 10px; }

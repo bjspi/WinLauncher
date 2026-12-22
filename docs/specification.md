@@ -344,7 +344,7 @@ two named extensions. SQL narrows wildcard candidates conservatively, and both
 engines apply the complete fnmatch pattern before retaining a result.
 
 The footer exposes Files, Folders and Apps toggles, also reachable with Alt+1,
-Alt+2 and Alt+3. Clicking the active toggle again or using Alt+0 restores All.
+Alt+2 and Alt+3, as line icons in the theme's color. Clicking the active toggle again or using Alt+0 restores All.
 Typed kind filters update toggle/menu state. Selecting a toggle removes typed
 `type:`/`t:` overrides while preserving other query tokens and quoted values.
 
@@ -790,7 +790,7 @@ the list and the item cache at once, and the plugin refreshes. A failure is show
 like any failed action, and a message an entry returns is shown afterwards.
 
 Below Open and Show in containing folder, the menu lists the user's own commands
-from Settings → Context menu: a title, a single-line command line and whether it
+from Settings → Commands: a title, a single-line command line and whether it
 shows for folders, files or both; applications get none. `{path}` is the result,
 `{folder}` the result if it is a folder and otherwise its folder, `{name}` its
 name. `%VARIABLE%` references take the environment's value and stay as typed when
@@ -1231,7 +1231,10 @@ from uv refuse pip), closes a running instance and starts the new one. Git never
 stopped after two minutes.
 
 Search folders and excluded directories accept folders dragged from Explorer,
-several at once; dropped files are ignored and duplicates are skipped.
+several at once; dropped files are ignored and duplicates are skipped. **Remove
+selected** asks nothing: **Undo remove** beside it brings the folders back in their
+places with their depths, one removal after the other, until a folder is added or
+Settings closes.
 
 Explorer typing uses a 396-pixel-wide surface with 25-pixel one-line rows, 16-pixel
 icons and up to six visible results. The search enumerates only the current

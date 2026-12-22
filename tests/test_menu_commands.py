@@ -298,7 +298,7 @@ class MenuCommandUiTest(unittest.TestCase):
         original = Settings(roots=(), menu_commands=(TERMINAL,))
         saved = []
         dialog = SettingsDialog(original, save=saved.append, website_icons=self.icons)
-        dialog.show_page("Context menu")
+        dialog.show_page("Commands")
         editor = dialog.menu_commands
         self.assertEqual(editor.show_for.currentText(), "Folders")
         editor.title.setText("Windows Terminal")
@@ -315,7 +315,7 @@ class MenuCommandUiTest(unittest.TestCase):
         dialog = SettingsDialog(original, website_icons=self.icons)
         question = "winlauncher.ui.commands.ask"
         with patch(question, return_value=False) as asked:
-            dialog.show_page("Context menu")
+            dialog.show_page("Commands")
             dialog.menu_commands.remove_selected()
         self.assertIn("Terminal", asked.call_args.args[1])
         self.assertEqual(dialog.read_settings().menu_commands, (TERMINAL,))
@@ -345,7 +345,7 @@ class MenuCommandUiTest(unittest.TestCase):
         dialog = SettingsDialog(
             Settings(roots=(), menu_commands=(claude, TERMINAL)), website_icons=self.icons
         )
-        dialog.show_page("Context menu")
+        dialog.show_page("Commands")
         editor = dialog.menu_commands
         self.assertEqual(editor.shortcut.currentData(), "Alt")
         editor.list.setCurrentRow(1)
@@ -368,7 +368,7 @@ class MenuCommandUiTest(unittest.TestCase):
         dialog = SettingsDialog(
             Settings(roots=(), menu_commands=(claude, TERMINAL)), website_icons=self.icons
         )
-        dialog.show_page("Context menu")
+        dialog.show_page("Commands")
         editor = dialog.menu_commands
         editor.duplicate_selected()
         self.assertEqual(editor.list.currentRow(), 1)
@@ -390,7 +390,7 @@ class MenuCommandUiTest(unittest.TestCase):
         tool = replace(TERMINAL, explorer_search=True, search_keywords=("wt", "terminal"))
         dialog = SettingsDialog(Settings(roots=(), menu_commands=(tool,)), website_icons=self.icons)
         self.addCleanup(dialog.deleteLater)
-        dialog.show_page("Context menu")
+        dialog.show_page("Commands")
         editor = dialog.menu_commands
         editor.duplicate_selected()
         editor.title.setText("Codex")
@@ -499,7 +499,7 @@ icons.close()
             image.save(str(chosen))
             original = Settings(roots=(), menu_commands=(TERMINAL,))
             dialog = SettingsDialog(original, website_icons=self.icons)
-            dialog.show_page("Context menu")
+            dialog.show_page("Commands")
             editor = dialog.menu_commands
             editor.icon.setText(str(chosen))
             self.assertFalse(editor.list.item(0).icon().isNull())

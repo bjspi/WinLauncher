@@ -264,6 +264,7 @@ class LauncherWindow(QWidget):
     def _theme_changed(self) -> None:
         """Results paint with the active colors; icons keep the colors they were made with."""
         self._use_theme_icons()
+        self.filters.use_theme_icons()
         self.results.viewport().update()
 
     def _build_menu(self) -> QMenu:

@@ -36,9 +36,9 @@ class UnfinishedEntryTest(LauncherTest):
     def test_an_unfinished_entry_does_not_take_over_typing_in_another(self):
         dialog = self.settings_dialog(self.controller.settings, save=Mock())
         self.addCleanup(dialog.deleteLater)
-        for page, add in (("Context menu", "add_command"), ("Websites", "add_website")):
+        for page, add in (("Commands", "add_command"), ("Websites", "add_website")):
             dialog.show_page(page)
-            editor = dialog.menu_commands if page == "Context menu" else dialog.websites
+            editor = dialog.menu_commands if page == "Commands" else dialog.websites
             getattr(editor, add)()
             editor.list.setCurrentRow(0)
             before = editor.title.text()
