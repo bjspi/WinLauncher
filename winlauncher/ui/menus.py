@@ -5,12 +5,16 @@ from __future__ import annotations
 import os
 import time
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QAction, QCursor
 from PySide6.QtWidgets import QMenu
 
-#: How long after opening a click on an entry is ignored, in seconds.
+#: How long a click on an entry is ignored once the menu is visible, in seconds;
+#: longer while the pointer still rests where the menu opened.
 CLICK_GUARD_S = 0.4
+STILL_CLICK_GUARD_S = 1.0
+#: Pointer travel since opening that counts as moved, in pixels.
+_MOVED_PX = 6
 
 
 class Menu(QMenu):
@@ -18,15 +22,17 @@ class Menu(QMenu):
 
     The window stays opaque, so text keeps ClearType rendering; DWM rounds it.
 
-    Clicks on the menu right after it opens are ignored: a menu opened from the
-    tray opens upwards with its last entry (Quit) under the pointer, and a touchpad
-    tap that lands just after the right-click would trigger it by accident.
+    Only a deliberate click triggers an entry: a menu opened from the tray opens
+    upwards with its last entry (Quit) under the pointer, and a bouncing button or a
+    touchpad tap just after the right-click would trigger it by accident.
     """
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._keys: dict[str, QAction] = {}
-        self._opened_at = 0.0
+        self._visible_since: float | None = None
+        self._opened_pos = QPoint()
+        self._pressed = False
 
     def set_key(self, action: QAction, key: str) -> None:
         """Pressing `key` while the menu is open triggers `action`.
@@ -58,21 +64,35 @@ class Menu(QMenu):
         super().keyPressEvent(event)
 
     def mousePressEvent(self, event) -> None:
-        if not self._too_early(event):
+        inside = self.rect().contains(event.position().toPoint())
+        self._pressed = inside and self._deliberate(event)
+        if self._pressed or not inside:  # a press outside closes the menu
             super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
-        if not self._too_early(event):
+        inside = self.rect().contains(event.position().toPoint())
+        pressed, self._pressed = self._pressed, False
+        if pressed or not inside:
             super().mouseReleaseEvent(event)
 
-    def _too_early(self, event) -> bool:
-        """A click inside the menu within the guard time; outside clicks still close it."""
-        inside = self.rect().contains(event.position().toPoint())
-        return inside and time.monotonic() - self._opened_at < CLICK_GUARD_S
+    def _deliberate(self, event) -> bool:
+        """A left press, well after the menu became visible, preferably with a moved pointer."""
+        if event.button() != Qt.MouseButton.LeftButton or self._visible_since is None:
+            return False
+        travel = event.globalPosition().toPoint() - self._opened_pos
+        guard = CLICK_GUARD_S if travel.manhattanLength() >= _MOVED_PX else STILL_CLICK_GUARD_S
+        return time.monotonic() - self._visible_since >= guard
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if self._visible_since is None:
+            self._visible_since = time.monotonic()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        self._opened_at = time.monotonic()
+        self._visible_since = None  # set by the first paint: opening can take a moment
+        self._opened_pos = QCursor.pos()
+        self._pressed = False
         if os.name == "nt":
             from winlauncher.platform.windows import round_corners
 

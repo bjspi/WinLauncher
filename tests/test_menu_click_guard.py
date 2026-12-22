@@ -9,7 +9,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from winlauncher.ui.menus import CLICK_GUARD_S, Menu
+from winlauncher.ui.menus import CLICK_GUARD_S, STILL_CLICK_GUARD_S, Menu
 
 
 class MenuClickGuardTest(unittest.TestCase):
@@ -26,15 +26,25 @@ class MenuClickGuardTest(unittest.TestCase):
         clock = self.enterContext(patch("winlauncher.ui.menus.time"))
         clock.monotonic.return_value = 10.0
         menu.popup(QPoint(200, 200))
-        self.app.processEvents()
+        QTest.qWaitForWindowExposed(menu)
+        menu.repaint()  # the guard counts from the first paint
         center = menu.actionGeometry(quit_action).center()
+        opened_at_entry = menu.mapToGlobal(center)
+        menu._opened_pos = opened_at_entry
 
-        QTest.mouseClick(menu, Qt.MouseButton.LeftButton, pos=center)
+        # A press that came too early does not count when it is released later.
+        QTest.mousePress(menu, Qt.MouseButton.LeftButton, pos=center)
+        clock.monotonic.return_value += CLICK_GUARD_S + 0.1
+        QTest.mouseRelease(menu, Qt.MouseButton.LeftButton, pos=center)
         self.assertFalse(quits)
 
-        clock.monotonic.return_value += CLICK_GUARD_S + 0.1
+        menu._opened_pos = opened_at_entry + QPoint(0, 60)  # moved to the entry
+        QTest.mouseClick(menu, Qt.MouseButton.RightButton, pos=center)
+        self.assertFalse(quits)
+        menu._opened_pos = opened_at_entry  # not moved: only the longer wait counts
+        clock.monotonic.return_value += STILL_CLICK_GUARD_S
         QTest.mouseClick(menu, Qt.MouseButton.LeftButton, pos=center)
-        self.assertTrue(quits)
+        self.assertEqual(quits, [True])
 
 
 if __name__ == "__main__":

@@ -1158,9 +1158,10 @@ Start with Windows, Clear search history, Check for updates, About, Restart and 
 click opens the launcher. Each entry shows a letter that triggers it while the menu
 is open, without Ctrl, Alt or the Windows key: S Search, R Refresh catalog, I Index
 status, L Log file, K Settings, W Start with Windows, C Center search bar, H Clear search
-history, U updates, A About, N Restart and Q Quit. A click on an entry within 0.4 s
-after a menu opens is ignored: the tray menu opens upwards with Quit under the pointer,
-and a touchpad tap right after the right-click would otherwise quit. Restart starts a replacement process that waits for the
+history, U updates, A About, N Restart and Q Quit. Only a left click
+triggers an entry, 0.4 s after the menu became visible or 1 s while the pointer has not
+moved: the tray menu opens upwards with Quit under the pointer, and a bouncing button or
+a touchpad tap right after the right-click would otherwise quit. Restart starts a replacement process that waits for the
 running one to release its instance lock, so two keyboard hooks never run at once. Every
 restart (from the tray, or from Settings after installing, activating or copying a plugin)
 reopens what was open: the search bar (`--show`) and Settings at the page shown
