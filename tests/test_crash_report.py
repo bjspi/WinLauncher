@@ -19,6 +19,14 @@ CRASHING_RUN = """
 import ctypes, pathlib, sys, threading
 from winlauncher.crash_report import CrashRecorder
 
+# Only this disposable child should suppress the Windows application error dialog.
+if sys.platform == "win32":
+    kernel32 = ctypes.WinDLL("kernel32")
+    SEM_NOGPFAULTERRORBOX = 0x0002
+    kernel32.SetErrorMode(kernel32.GetErrorMode() | SEM_NOGPFAULTERRORBOX)
+    if not kernel32.GetErrorMode() & SEM_NOGPFAULTERRORBOX:
+        raise RuntimeError("Could not disable the crash dialog for this test")
+
 def plugin_code_that_crashes():
     ctypes.c_int.from_address(0).value
 
@@ -42,6 +50,7 @@ class CrashRecorderTest(unittest.TestCase):
             [sys.executable, "-c", CRASHING_RUN, str(self.data)],
             cwd=PROJECT,
             capture_output=True,
+            timeout=15,
         )
         self.assertNotEqual(crashed.returncode, 0)
         with self.assertLogs("winlauncher.crash_report", logging.ERROR) as logs:
