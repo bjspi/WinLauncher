@@ -137,7 +137,7 @@ class KeyboardInput(QObject):
         if self.window.isVisible() and self.window.isActiveWindow():
             self.window.hide()
         else:
-            self.window.present()
+            self.window.summon()
 
     def search_from_explorer(self, typing: ExplorerTyping) -> None:
         # Explorer searches its folder; a file dialog searches everywhere, so the

@@ -25,14 +25,16 @@ def _logical_rect(native: tuple[int, int, int, int]) -> QRect | None:
     """Convert a rectangle in physical pixels to Qt's coordinates on its screen.
 
     Qt keeps each screen's origin and scales positions within it by the
-    screen's device pixel ratio.
+    screen's device pixel ratio. The window's center decides which screen it is on:
+    the invisible borders of maximized and snapped windows lie beyond the edges.
     """
     left, top, right, bottom = native
+    center = QPoint((left + right) // 2, (top + bottom) // 2)
     for screen in QGuiApplication.screens():
         origin = screen.geometry().topLeft()
         ratio = screen.devicePixelRatio()
         native_size = screen.geometry().size() * ratio
-        if QRect(origin, native_size).contains(left + 1, top + 1):
+        if QRect(origin, native_size).contains(center):
             x = origin.x() + round((left - origin.x()) / ratio)
             y = origin.y() + round((top - origin.y()) / ratio)
             return QRect(x, y, round((right - left) / ratio), round((bottom - top) / ratio))

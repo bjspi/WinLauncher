@@ -92,7 +92,7 @@ and replaces it, and your settings and catalog stay. You can
 a `winlauncher` command that starts without a console window:
 
 ```powershell
-pipx install "winlauncher[rust] @ git+https://github.com/bjspi/WinLauncher.git@v0.26.4"
+pipx install "winlauncher[rust] @ git+https://github.com/bjspi/WinLauncher.git@v0.27.0"
 winlauncher --show
 ```
 
@@ -263,7 +263,7 @@ from 1 to 9. For example, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd> runs the
 | <kbd>Alt</kbd>+<kbd>Enter</kbd> / <kbd>Alt</kbd>+click / <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | Run your own command whose shortcut is Alt (also Shift or Alt+Shift) |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> | Copy the path |
 | <kbd>Ctrl</kbd>+<kbd>D</kbd> | Toggle favorite |
-| <kbd>Ctrl</kbd>+<kbd>P</kbd> / pin button | Keep the bar open after opening results; <kbd>Esc</kbd> still closes it |
+| <kbd>Ctrl</kbd>+<kbd>P</kbd> / pin button | Keep the bar open after opening results; <kbd>Esc</kbd> still closes it, and double <kbd>Ctrl</kbd> returns to it with your search |
 | <kbd>Alt</kbd>+<kbd>P</kbd> / <kbd>F3</kbd> | Preview the selected file beside the results, once **File preview** is on in Settings |
 | <kbd>Ctrl</kbd>+<kbd>L</kbd> | Select the query |
 | <kbd>Ctrl</kbd>+<kbd>,</kbd> | Settings |

@@ -64,7 +64,8 @@ class IndexStatus(QObject):
 
     def _index_completed(self, report: ScanReport) -> None:
         self._update_catalog_count()
-        errors = f"Last refresh: {len(report.errors)} scan errors" if report.errors else ""
+        noun = "scan error" if len(report.errors) == 1 else "scan errors"
+        errors = f"Last refresh: {len(report.errors)} {noun}" if report.errors else ""
         self.status.set_activity(errors)
         if not report.cancelled:
             # The prefetch pool runs one task at a time: the start list then uses the
@@ -94,17 +95,17 @@ class IndexStatus(QObject):
         report = self.indexing.last_report
         dialog = InfoDialog("Index status", "", line_icon("activity", colors().accent), self.window)
         if report is None:
-            dialog.subtitle.setText("The first scan is still running.")
+            dialog.subtitle.setText("The first full scan has not finished yet.")
         else:
             dialog.subtitle.setText(
-                f"The last scan took {report.elapsed:.2f} s."
+                f"The last full scan took {report.elapsed:.2f} s."
                 if not report.errors
-                else f"The last scan took {report.elapsed:.2f} s and hit some errors."
+                else f"The last full scan took {report.elapsed:.2f} s and hit some errors."
             )
             dialog.add_facts(
                 [
                     ("Catalog entries", f"{self.indexing.catalog_count:,}"),
-                    ("Indexed in the last run", f"{report.entries:,}"),
+                    ("Indexed in the last full scan", f"{report.entries:,}"),
                     ("Excluded or skipped", f"{report.skipped:,}"),
                     ("Errors", f"{len(report.errors):,}"),
                 ]

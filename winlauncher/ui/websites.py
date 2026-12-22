@@ -156,13 +156,15 @@ class WebsiteList(QWidget):
         self._refresh_icons()
 
     def websites(self) -> tuple[WebsiteShortcut, ...]:
-        """The validated list; on an invalid entry, select it and raise ValueError."""
+        """The validated list; raise ValueError naming an invalid entry.
+
+        The selection stays: this runs on every edit, also while another entry is typed.
+        """
         sites = []
         for row in range(self.list.count()):
             try:
                 sites.append(_draft(self.list.item(row)).shortcut())
             except ValueError as exc:
-                self.list.setCurrentRow(row)
                 raise ValueError(f"Website {row + 1}: {exc}") from None
         return tuple(sites)
 

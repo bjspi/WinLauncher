@@ -106,6 +106,15 @@ class PlatformActionsTest(CatalogTest):
         self.assertEqual(self.hits("app")[0].item.launches, 0)
 
     @unittest.skipUnless(os.name == "nt", "Windows shell actions")
+    def test_declining_the_consent_prompt_is_no_error_and_no_launch(self):
+        path = self.file("Setup.exe")
+        self.scan()
+        declined = OSError(0, "The operation was canceled by the user", str(path), 1223)
+        with patch("os.startfile", side_effect=declined):
+            ItemActions(self.store).open(path, "setup")
+        self.assertEqual(self.hits("setup")[0].item.launches, 0)
+
+    @unittest.skipUnless(os.name == "nt", "Windows shell actions")
     def test_shell_actions_set_working_directory_and_quote_comma_paths(self):
         from winlauncher.platform.shell import open_path, show_in_folder
 

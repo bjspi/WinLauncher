@@ -32,6 +32,25 @@ from winlauncher.ui.tasks import TaskCategory
 from winlauncher.ui.widgets import NUMBER_FIELD_WIDTH
 
 
+class UnfinishedEntryTest(LauncherTest):
+    def test_an_unfinished_entry_does_not_take_over_typing_in_another(self):
+        dialog = self.settings_dialog(self.controller.settings, save=Mock())
+        self.addCleanup(dialog.deleteLater)
+        for page, add in (("Context menu", "add_command"), ("Websites", "add_website")):
+            dialog.show_page(page)
+            editor = dialog.menu_commands if page == "Context menu" else dialog.websites
+            getattr(editor, add)()
+            editor.list.setCurrentRow(0)
+            before = editor.title.text()
+            editor.title.end(False)
+            QTest.keyClicks(editor.title, "XYZ")
+            self.assertEqual(editor.list.currentRow(), 0)
+            self.assertEqual(editor.title.text(), f"{before}XYZ")
+            with self.assertRaises(ValueError):
+                dialog.read_settings()  # Still named as the reason nothing is saved.
+            editor.list.takeItem(editor.list.count() - 1)
+
+
 class RuleInputTest(unittest.TestCase):
     def test_invalid_rules_report_the_bad_field_or_line(self):
         from winlauncher.ui.ranking_settings import parse_advanced_rules, parse_folder_priorities

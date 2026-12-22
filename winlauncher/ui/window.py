@@ -472,7 +472,8 @@ class LauncherWindow(QWidget):
             and bool(self.query.text().strip())
             and self.calculation_row.calculation is None
         )
-        status = f"{count} results  ·  {elapsed_ms:.0f} ms"
+        noun = "result" if count == 1 else "results"
+        status = f"{count} {noun}  ·  {elapsed_ms:.0f} ms"
         if not self.explorer_mode:
             status += f"  ·  {self.catalog_count:,} indexed"
         self.status.setText(status if count else "")
@@ -613,6 +614,19 @@ class LauncherWindow(QWidget):
         self.focus_watch.activate(scope is not None)
         self.query.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
         self.query_changed.emit()
+
+    def summon(self) -> None:
+        """Open the launcher bar, or return to it with its search if it is still open.
+
+        A pinned bar, or one that has not closed yet, keeps its text after the focus
+        went elsewhere. The text is selected, so typing starts a new search.
+        """
+        if not self.isVisible() or self.explorer_mode or blocking_modal(self) is not None:
+            self.present()
+            return
+        self.sizing.place_on_cursor_screen()
+        bring_to_front(self)
+        self.focus_query()
 
     def type_filter(self, text: str) -> None:
         """Replace the query with a filter from the syntax help, ready to complete."""

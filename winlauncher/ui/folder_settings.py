@@ -216,8 +216,7 @@ class FolderPage:
         ticked = choose_items(
             self.parent,
             "Analyze catalog",
-            "Ticked suggestions fill in the settings. Nothing changes before you save; "
-            "the next scan applies them.",
+            "Ticked suggestions change the settings at once, and the catalog is scanned again.",
             choices,
         )
         if not ticked:

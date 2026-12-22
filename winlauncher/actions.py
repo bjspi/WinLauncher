@@ -50,7 +50,8 @@ class ItemActions:
                 "Explorer tab navigated: folder=%s explorer_folder=%s", path, explorer.folder
             )
         else:
-            shell.open_path(path)
+            if not shell.open_path(path):
+                return  # The user declined Windows' consent prompt.
             logger.info("Opened: path=%s", path)
         # Only successful shell invocations count as usage.
         self.store.record_launch(path, query_key)

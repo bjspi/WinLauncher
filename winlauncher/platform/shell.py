@@ -127,9 +127,9 @@ def _is_executable_path(path: Path) -> bool:
     return path.is_absolute() and path.suffix.lower() == ".exe"
 
 
-def open_path(path: Path) -> None:
-    _require_existing(path)
-    os.startfile(str(path), cwd=str(path.parent))
+def open_path(path: Path) -> bool:
+    """Open `path` as Explorer would; False if the user declined Windows' consent prompt."""
+    return _start(path)
 
 
 def run_as_administrator(path: Path) -> bool:
@@ -137,9 +137,14 @@ def run_as_administrator(path: Path) -> bool:
 
     Shortcuts work too: the shell elevates the program or console they open.
     """
+    return _start(path, RUN_AS_ADMINISTRATOR)
+
+
+def _start(path: Path, *verb: str) -> bool:
+    """Start `path` with the shell's default or the given verb; False if the user declined."""
     _require_existing(path)
     try:
-        os.startfile(str(path), RUN_AS_ADMINISTRATOR, cwd=str(path.parent))
+        os.startfile(str(path), *verb, cwd=str(path.parent))
     except OSError as error:
         if getattr(error, "winerror", None) == ERROR_CANCELLED:
             return False

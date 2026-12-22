@@ -29,6 +29,7 @@ from winlauncher.platform.gesture import InputUnavailable, ShowRequested
 from winlauncher.search.query_parser import parse_query
 from winlauncher.search.ranking import SearchHit
 from winlauncher.search.syntax_help import SyntaxTip
+from winlauncher.ui.bar_geometry import _logical_rect
 from winlauncher.ui.controller import LauncherController
 from winlauncher.ui.indexing import IndexJobKind
 from winlauncher.ui.search_session import PendingAction
@@ -849,6 +850,48 @@ class SearchFlowTest(LauncherTest):
         self.window.open_selected()
         self.tasks.finish(TaskCategory.ACTION)
         self.assertFalse(self.window.isVisible())
+
+    def test_summoning_an_open_launcher_keeps_its_search_for_replacing(self):
+        self.window.query.setText("report")
+        with patch.object(self.window, "isActiveWindow", return_value=False):
+            self.controller.keyboard.toggle_launcher()
+        self.assertTrue(self.window.isVisible())
+        self.assertEqual(self.window.query.selectedText(), "report")
+        self.window.hide()
+        self.controller.keyboard.toggle_launcher()
+        self.assertEqual(self.window.query.text(), "")
+
+    def test_catalog_changes_let_a_running_search_finish(self):
+        self.window.query.setText("report")
+        self.controller.search.run()
+        running = self.controller.search.running
+        searches = self.tasks.count(TaskCategory.SEARCH)
+        self.controller.search.refresh()
+        self.controller.search.refresh()
+        self.assertFalse(running.is_set())
+        self.assertEqual(self.tasks.count(TaskCategory.SEARCH), searches)
+        self.tasks.finish(TaskCategory.SEARCH)  # Then it runs once more.
+        self.assertEqual(self.tasks.count(TaskCategory.SEARCH), searches + 1)
+        self.tasks.finish(TaskCategory.SEARCH)
+        self.assertEqual(self.tasks.count(TaskCategory.SEARCH), searches + 1)
+
+    def test_index_status_keeps_the_last_full_scan_after_a_folder_repair(self):
+        report = self.indexing.last_report
+        self.assertIsNotNone(report)
+        self.indexing.request_folder(self.root)
+        self.tasks.finish(TaskCategory.INDEX)
+        self.assertIs(self.indexing.last_report, report)
+
+    def test_the_result_count_has_a_singular(self):
+        self.show_file_result()
+        self.assertTrue(self.window.status.text().startswith("1 result  ·"))
+
+    def test_explorer_bar_finds_the_screen_of_maximized_and_snapped_windows(self):
+        area = self.app.primaryScreen().geometry()
+        width, height = area.width(), area.height()
+        for native in ((-8, -8, width + 8, height + 8), (-7, 0, width // 2 + 7, height + 7)):
+            self.assertIsNotNone(_logical_rect(native), native)
+        self.assertIsNone(_logical_rect((width * 9, 0, width * 10, height)))
 
     def test_filter_highlighting_preserves_query_selection_and_undo(self):
         query = self.window.query

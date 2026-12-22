@@ -325,13 +325,15 @@ class CommandList(QWidget):
         self.search_keywords.setEnabled(folders and self.explorer_search.isChecked())
 
     def commands(self) -> tuple[MenuCommand, ...]:
-        """The validated list; on an invalid entry or a shared shortcut, raise ValueError."""
+        """The validated list; on an invalid entry or a shared shortcut, raise ValueError.
+
+        The selection stays: this runs on every edit, also while another entry is typed.
+        """
         commands = []
         for row in range(self.list.count()):
             try:
                 commands.append(_draft(self.list.item(row)).menu_command())
             except ValueError as exc:
-                self.list.setCurrentRow(row)
                 raise ValueError(f"Command {row + 1}: {exc}") from None
         if clash := shortcut_clash(tuple(commands)):
             raise ValueError(f"{clash} Give one of them another shortcut.")

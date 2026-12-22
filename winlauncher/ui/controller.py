@@ -247,7 +247,7 @@ class LauncherController(QObject):
 
     def _connect_tray(self) -> None:
         tray = self.tray
-        tray.search_requested.connect(self.window.present)
+        tray.search_requested.connect(self.window.summon)
         tray.refresh_requested.connect(self.rescan)
         tray.settings_requested.connect(self.edit_settings)
         tray.status_requested.connect(self.index_status.show_dialog)
@@ -505,7 +505,7 @@ class LauncherController(QObject):
                 f"Some changes take effect only after restarting WinLauncher: {exc}",
                 messages.WARNING,
             )
-        self.search.refresh()
+        self.search.refresh(settings_changed=True)
 
     # About, updates and restart ----------------------------------------------
 

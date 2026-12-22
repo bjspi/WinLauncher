@@ -101,6 +101,7 @@ class SearchSession(QObject):
         self.window, self.service, self.tasks, self.settings = window, service, tasks, settings
         self.plugins = plugins
         self.running: threading.Event | None = None  # Cancel flag of the search in flight.
+        self.refresh_pending = False  # The catalog changed during that search.
         self.displayed_query: LauncherQuery | None = None
         self.displayed_command_folder: Path | None = None
         self.pending: PendingAction | CtrlShortcut | None = None
@@ -197,6 +198,7 @@ class SearchSession(QObject):
     def run(self) -> None:
         self.debounce.stop()
         self._abandon_running()
+        self.refresh_pending = False
         if self._waiting_for_keyword():
             self.displayed_query = None
             self.window.show_loading_plugins()
@@ -232,15 +234,21 @@ class SearchSession(QObject):
         seconds = live.search_timeout_ms / 1000
         self.window.show_search_error(f"{live.label} did not answer within {seconds:g} s.")
 
-    def refresh(self) -> None:
+    def refresh(self, *, settings_changed: bool = False) -> None:
         """The catalog or personal signals changed; hidden windows search on next show.
 
         A busy folder changes the catalog every few seconds, so a hidden bar renews
         its start list once per `PREFETCH_INTERVAL_MS` rather than for each change.
         A live plugin's results do not come from the catalog: it is not asked again.
+        A running search finishes first: restarted for each change, a long content
+        search would never show its results. Changed settings do restart it.
         """
         if self.window.isVisible():
-            if self._live_plugin() is None:
+            if self._live_plugin() is not None:
+                return
+            if self.running is not None and not settings_changed:
+                self.refresh_pending = True
+            else:
                 self.run()
             return
         self.displayed_query = None
@@ -477,6 +485,8 @@ class SearchSession(QObject):
         pending, self.pending = self.pending, None
         if pending is not None:
             self._request_action(self.window.selected_hit(), pending)
+        if self.refresh_pending and self.window.isVisible():
+            self.run()
 
     def _show(self, query: LauncherQuery, result: SearchResults) -> None:
         same_query = (

@@ -120,7 +120,9 @@ and checking registered applications, the counter updates about every 200 ms as
 entries are visited. It includes excluded entries, even if an entire listing is
 skipped by name. Index status reports indexed and skipped entries separately.
 The watcher's exact-file and subtree refreshes run silently, so a busy folder
-does not make the open bar jump.
+does not make the open bar jump. A search running while the catalog changes
+finishes first and then runs once more. The index status dialog describes the last
+completed full scan, not these refreshes.
 Directory metadata-only notifications wait for periodic refresh; they do not trigger
 recursive scans of their parents. A scoped scan containing separate configured
 sources retains their snapshots and indexing modes, even when a depth limit,
@@ -494,7 +496,8 @@ Ties use case-insensitive display name then absolute path. A favorite or explici
 boost can outrank a stronger text match in combined mode. Score explanations are
 available in tooltips and expanded view.
 
-Only a successful shell open records a launch. The learning key consists of
+Only a successful shell open records a launch. Declining Windows' consent prompt
+for a program that needs elevation is neither a launch nor an error. The learning key consists of
 normalized positive terms, effective item kind, sorted extension filters and ordered
 folder components. Scope, exclusions, score/match mode, size and date filters are
 omitted, so related searches share history and a relative `date:today` keeps its key
@@ -598,8 +601,8 @@ modification date from the catalog. Content by kind: every image format Qt reads
 (PNG, JPEG, GIF, WebP, BMP, ICO, SVG, TIFF …) decoded at the pane's size and turned
 upright by its EXIF orientation, unless the file exceeds 64 MB or 100 megapixels;
 the first page of a PDF on white paper; for other files the first 64 KB as text
-(UTF-8, else Windows-1252, with a character cut at the end left out) unless they
-contain a NUL byte. Of that text, Markdown (`.md`, `.markdown`) is rendered without
+(UTF-8, UTF-16 with a byte order mark, else Windows-1252, with a character cut at
+the end left out) unless they contain a NUL byte and are not UTF-16. Of that text, Markdown (`.md`, `.markdown`) is rendered without
 the images it links to, and code in a language Pygments knows by the file name
 shows its first 300 lines colored for the light or dark theme; everything else
 stays plain; for folders a list with the results' icons, folders first
@@ -635,8 +638,12 @@ A pin button between the settings button and the application icon (or Ctrl+P)
 keeps the launcher bar open: opening a result by Enter, click or Ctrl+1…9,
 Show in containing folder, the shell menu and custom commands then leave it
 visible, and focus leaving it does not start the auto-hide timer. Escape, the
-global shortcut and the tray still hide it. The pin lasts until it is turned off
+global shortcut in the focused bar and the tray still hide it. The pin lasts until it is turned off
 or WinLauncher exits; the Explorer bar has no pin.
+
+The global shortcut and the tray's Search return to a launcher bar that is still
+open without the focus, on the cursor's screen: its query, chip and results stay,
+with the text selected so typing starts a new search. A closed bar opens empty.
 
 Tab on a selected folder row (including `%NAME%` suggestions and folders found by
 direct navigation) makes that folder the scope chip and clears the query; the

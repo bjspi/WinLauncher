@@ -70,7 +70,8 @@ CODE_LINES = 300
 LIGHT_CODE_STYLE = "default"  # Pygments styles matching the light and dark themes.
 DARK_CODE_STYLE = "github-dark"
 CODE_FONT = "font-family: 'Cascadia Mono', 'Consolas'; font-size: 9pt;"
-BINARY_MARK = b"\0"  # Text files never contain it; executables, archives and media do.
+BINARY_MARK = b"\0"  # Executables, archives and media contain it; text only as UTF-16.
+UTF16_MARKS = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
 ONLINE_ONLY_NOTE = "Stored online only. WinLauncher does not download it for a preview."
 TOO_LARGE_NOTE = "Too large for a preview."
 EMPTY_FOLDER_NOTE = "Empty folder"
@@ -258,7 +259,7 @@ def _text_preview(subject: PreviewSubject, path: Path, dark: bool) -> Preview:
     """The file's first bytes as Markdown, colored code or plain text; binary files get none."""
     with open(long_paths.os_path(path), "rb") as file:
         start = file.read(TEXT_BYTES)
-    if BINARY_MARK in start:
+    if BINARY_MARK in start and not start.startswith(UTF16_MARKS):
         return Preview(subject, note=NO_PREVIEW_NOTE)
     text = _decode_start(start)
     if path.suffix.lower() in MARKDOWN_SUFFIXES:
@@ -291,6 +292,8 @@ def _colored_code(path: Path, text: str, dark: bool) -> str | None:
 
 def _decode_start(data: bytes) -> str:
     """The start of a file as text; a character cut off at the end is left out."""
+    if data.startswith(UTF16_MARKS):  # Such as registry exports.
+        return codecs.getincrementaldecoder("utf-16")("replace").decode(data, final=False)
     try:
         return codecs.getincrementaldecoder("utf-8-sig")().decode(data, final=False)
     except UnicodeDecodeError:

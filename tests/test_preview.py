@@ -140,6 +140,11 @@ class LoadPreviewTest(unittest.TestCase):
         with patch.object(preview, "TEXT_BYTES", len(start.encode()) + 1):
             self.assertEqual(read(item).text, start)
 
+    def test_utf_16_text_such_as_a_registry_export_is_no_binary_file(self) -> None:
+        for encoding in ("utf-16-le", "utf-16-be"):
+            item = self.file("export.txt", "\ufeffGrüße".encode(encoding))
+            self.assertEqual(read(item).text, "Grüße")
+
     def test_binary_files_and_empty_folders_show_a_note(self) -> None:
         program = self.file("tool.exe", b"MZ\0\0")
         self.assertEqual(read(program).note, preview.NO_PREVIEW_NOTE)

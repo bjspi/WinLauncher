@@ -77,7 +77,7 @@ class IndexScheduler(QObject):
         self.dirty_folders: set[Path] = set()
         self.dirty_files: set[Path] = set()
         self.catalog_count = store.count()
-        self.last_report: ScanReport | None = None
+        self.last_report: ScanReport | None = None  # Of the last completed full scan.
         self.periodic = QTimer(self)
         self.periodic.setSingleShot(True)
         self.periodic.timeout.connect(self.request_full)
@@ -251,7 +251,8 @@ class IndexScheduler(QObject):
         if job is not self.running:
             return
         report, self.catalog_count = result
-        self.last_report = report
+        if job.kind == IndexJobKind.FULL and not report.cancelled:
+            self.last_report = report
         self._job_ended(job)
         self.completed.emit(report)
         self.run_pending()
