@@ -55,8 +55,8 @@ backup markers and the shared Cargo registry stay in place.
 
 ## Windows loader
 
-The small Rust host has its own version (`1.0.0` initially). Do not bump it for
-ordinary application releases. Its prebuilt Windows x64 template is committed in
+The small Rust host has its own version. Do not bump it for ordinary application
+releases. Its prebuilt Windows x64 template is committed in
 `winlauncher/platform/bin`, like pip's launcher stubs, and ships in wheels and
 source distributions. It works without the optional Rust search engine.
 
@@ -85,8 +85,8 @@ it for every app release. The binary has no third-party Rust dependencies.
 The build uses the installed PySide6 to embed smoothly scaled icon images from
 16 to 256 pixels, including common Windows display-scaling sizes.
 
-Runtime setup configures a copy at `~/.local/bin/winlauncher.exe`; it records the
-interpreter, DLL and package paths as Windows resources. The actual host's image
+Runtime setup copies it to `~/.local/bin/winlauncher.exe` and records the
+interpreter, DLL and package paths in `winlauncher.cfg` beside it. The actual host's image
 path identifies it; `sys.executable` intentionally remains Python. Tests isolate
 PATH and Startup changes, exercise Unicode/quoting, venvs, Qt and Python children,
 replace a running host, and cover legacy start → pending update → host → Restart.
@@ -94,6 +94,13 @@ On Windows, Qt's process pipes need a normal desktop process environment; a
 restricted sandbox may reject them before process creation.
 Host tests clear `PYTHONFAULTHANDLER` in windowless children because CPython's
 startup fault handler requires stderr; the parent test suite keeps crash diagnostics.
+
+Never modify the executable after the build, in the application or in a test: each
+variant is an unsigned program no virus scanner has seen before, and their cloud
+protection may call it a trojan. If a scanner flags the shipped file, report it as a
+false positive (Microsoft: <https://www.microsoft.com/wdsi/filesubmission>); the
+report covers every installation because the file is the same everywhere. A rebuild
+starts without reputation, so rebuild only for a real change.
 
 ## Test scope
 

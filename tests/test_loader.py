@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -14,6 +15,7 @@ import unittest
 import venv
 import zipfile
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -68,19 +70,68 @@ class LoaderTest(unittest.TestCase):
         self.path_update = path_update.start()
         self.addCleanup(path_update.stop)
 
+    def _host_running(self, script: str, **paths: Path) -> Path:
+        """A host in the test folder whose `winlauncher` module is this script."""
+        (self.folder / "winlauncher.py").write_text(script, encoding="utf-8")
+        host = self.folder / launcher.HOST_NAME
+        launcher.write_host(host, replace(launcher._runtime(), package=self.folder, **paths))
+        return host
+
     def test_install_is_idempotent_and_preserves_foreign_commands(self):
         host = launcher.install_launcher()
         runtime = launcher.read_host(host)
         self.assertEqual(runtime, launcher._runtime())
         initial = host.stat().st_mtime_ns
+        configured = launcher.configuration_path(host).stat().st_mtime_ns
         self.assertEqual(launcher.install_launcher(), host)
         self.assertEqual(host.stat().st_mtime_ns, initial)
         self.assertEqual(launcher.application_command(["--show"]), [str(host), "--show"])
         self.path_update.assert_called_with(self.bin)
+        self.assertEqual(launcher.configuration_path(host).stat().st_mtime_ns, configured)
         host.write_bytes(b"An unrelated command")
         with self.assertRaisesRegex(FileExistsError, "unrelated"):
             launcher.install_launcher()
         self.assertEqual(host.read_bytes(), b"An unrelated command")
+
+    def test_every_installation_uses_the_identical_executable(self):
+        """Virus scanners must see one known program, not a new one per computer."""
+        host = launcher.install_launcher()
+        self.assertEqual(host.read_bytes(), launcher.TEMPLATE.read_bytes())
+        modified = host.stat().st_mtime_ns
+        moved = replace(launcher._runtime(), python=self.folder / "a=b" / "pythonw.exe")
+        with patch.object(launcher, "_runtime", return_value=moved):
+            launcher.install_launcher()
+        self.assertEqual(launcher.read_host(host), moved)
+        self.assertEqual(host.stat().st_mtime_ns, modified)
+        self.assertEqual({path.name for path in self.bin.iterdir()}, {host.name, "winlauncher.cfg"})
+
+    def test_a_missing_or_damaged_configuration_is_repaired(self):
+        host = launcher.install_launcher()
+        configuration = launcher.configuration_path(host)
+        for damage in (configuration.unlink, partial(configuration.write_bytes, b"\xff")):
+            damage()
+            self.assertIsNone(launcher.read_host(host))
+            launcher.install_launcher()
+            self.assertEqual(launcher.read_host(host), launcher._runtime())
+
+    def test_a_host_with_embedded_paths_is_migrated_unless_another_installation_owns_it(self):
+        """Up to 0.28 the paths were written into the executable itself."""
+        self.bin.mkdir()
+        host = self.bin / launcher.HOST_NAME
+        runtime = launcher._runtime()
+        for package, migrated in ((self.folder, False), (runtime.package, True)):
+            with self.subTest(package=package):
+                host.write_bytes(b"A host of WinLauncher 0.28")
+                paths = (runtime.python, runtime.library, package)
+                embedded = dict(zip(launcher.EMBEDDED_PATHS, map(str, paths), strict=True))
+                with patch.object(launcher, "_host_resources", return_value=embedded):
+                    if migrated:
+                        launcher.install_launcher()
+                    else:
+                        with self.assertRaisesRegex(FileExistsError, "Another WinLauncher"):
+                            launcher.install_launcher()
+                self.assertEqual(launcher._is_shipped(host), migrated)
+        self.assertEqual(launcher.read_host(host), runtime)
 
     def test_old_pip_shim_is_replaced_but_other_installations_are_preserved(self):
         self.bin.mkdir()
@@ -91,10 +142,9 @@ class LoaderTest(unittest.TestCase):
         self.assertEqual(launcher.install_launcher(), host)
         other = replace(launcher._runtime(), package=self.folder)
         launcher.write_host(host, other)
-        before = host.read_bytes()
         with self.assertRaisesRegex(FileExistsError, "Another WinLauncher"):
             launcher.install_launcher()
-        self.assertEqual(host.read_bytes(), before)
+        self.assertEqual(launcher.read_host(host), other)
 
     def test_shim_of_a_removed_environment_is_replaced_but_a_live_one_is_named(self):
         self.bin.mkdir()
@@ -132,41 +182,30 @@ class LoaderTest(unittest.TestCase):
     def test_real_host_preserves_process_identity_venv_arguments_qt_and_subprocesses(self):
         environment = self.folder / "environment with spaces"
         venv.EnvBuilder(system_site_packages=True).create(environment)
-        (self.folder / "_host_probe.py").write_text(textwrap.dedent(PROBE), encoding="utf-8")
-        runtime = replace(
-            launcher._runtime(),
-            python=environment / "Scripts/pythonw.exe",
-            package=self.folder,
-            module="_host_probe",
-        )
-        host = self.folder / launcher.HOST_NAME
-        launcher.write_host(host, runtime)
+        python = environment / "Scripts/pythonw.exe"
+        host = self._host_running(PROBE, python=python)
         output = self.folder / "result.json"
         arguments = ["Grüße 日本語", 'a "quoted" argument', "trailing\\", ""]
         result = subprocess.run([str(host), str(output), *arguments], timeout=20)
         self.assertEqual(result.returncode, 23)
         report = json.loads(output.read_text(encoding="utf-8"))
         self.assertEqual(Path(report["image"]), host)
-        self.assertEqual(Path(report["python"]), runtime.python)
+        self.assertEqual(Path(report["python"]), python)
         self.assertEqual(Path(report["prefix"]), environment)
         self.assertEqual(Path(report["base_prefix"]), Path(sys.base_prefix))
         self.assertEqual(report["arguments"], arguments)
         self.assertIsNone(report["launcher_environment"])
         self.assertEqual(report["child_exit"], 0)
         child = json.loads(output.with_suffix(".child.json").read_text())
-        self.assertEqual(Path(child["python"]), runtime.python)
+        self.assertEqual(Path(child["python"]), python)
         self.assertEqual(Path(child["prefix"]), environment)
 
     def test_running_host_can_be_updated_and_previous_image_is_cleaned_after_exit(self):
-        (self.folder / "_waiting_host.py").write_text(
+        host = self._host_running(
             "import pathlib,sys,time\n"
             "ready=pathlib.Path(sys.argv[1]); ready.touch()\n"
-            "while not ready.with_suffix('.stop').exists(): time.sleep(0.02)\n",
-            encoding="utf-8",
+            "while not ready.with_suffix('.stop').exists(): time.sleep(0.02)\n"
         )
-        runtime = replace(launcher._runtime(), package=self.folder, module="_waiting_host")
-        host = self.folder / launcher.HOST_NAME
-        launcher.write_host(host, runtime)
         ready = self.folder / "ready"
         process = subprocess.Popen([str(host), str(ready)])
         try:
@@ -175,17 +214,15 @@ class LoaderTest(unittest.TestCase):
                 self.assertIsNone(process.poll())
                 self.assertLess(time.monotonic(), deadline, "Host did not start")
                 time.sleep(0.02)
-            updated = replace(runtime, build="the next host build")
-            temporary = self.folder / "replacement.exe"
-            launcher.write_host(temporary, updated)
-            launcher._publish(temporary, host)
-            self.assertEqual(launcher.read_host(host), updated)
+            replacement = self.folder / "replacement.exe"
+            shutil.copyfile(launcher.TEMPLATE, replacement)
+            launcher._publish(replacement, host)
+            self.assertFalse(replacement.exists())
             self.assertIsNone(process.poll())
             self.assertTrue(list(self.folder.glob("winlauncher-*.old.exe")))
             ready.with_suffix(".stop").touch()
             self.assertEqual(process.wait(timeout=10), 0)
-            with patch.object(launcher, "_belongs_here", return_value=True):
-                launcher._clean_previous(self.folder)
+            launcher._clean_previous(self.folder)
             self.assertFalse(list(self.folder.glob("winlauncher-*.old.exe")))
         finally:
             if process.poll() is None:
@@ -200,7 +237,7 @@ class LoaderTest(unittest.TestCase):
         version = win32api.GetFileVersionInfo(path, "\\StringFileInfo\\040904b0\\FileDescription")
         self.assertEqual(version, "WinLauncher")
         self.assertEqual(
-            win32api.GetFileVersionInfo(path, "\\StringFileInfo\\040904b0\\FileVersion"), "1.0.0"
+            win32api.GetFileVersionInfo(path, "\\StringFileInfo\\040904b0\\FileVersion"), "1.1.0"
         )
         module = win32api.LoadLibraryEx(path, 0, launcher.LOAD_LIBRARY_AS_DATAFILE)
         try:

@@ -1131,7 +1131,8 @@ installation; the host does not bundle or extract them. Other architectures use
 the existing Python entry point.
 
 Starting an older Python entry point automatically installs or refreshes the host
-in `~/.local/bin` (or `XDG_BIN_HOME`), adds that directory to the user PATH if needed,
+in `~/.local/bin` (or `XDG_BIN_HOME`), with `winlauncher.cfg` beside it naming the
+Python installation to start, adds that directory to the user PATH if needed,
 and hands the elected application instance to it. New terminals find the command;
 already open terminals may need reopening. WinLauncher's pip/pipx command shims in
 that folder are replaced when they belong to this environment or their environment

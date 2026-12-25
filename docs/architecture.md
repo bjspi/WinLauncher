@@ -75,7 +75,7 @@ flowchart TD
 | `plugins/budget.py` | Times each plugin's ranking; leaves plugins over the time limit out of ordinary searches |
 | `plugins/search.py` | Plugin keywords, which queries plugins answer, item ranking, merging with file hits |
 | `platform/` | Win32 bindings, keyboard hook, Explorer COM, directory watching, shell, autostart |
-| `platform/launcher.py`, `loader/` | Branded Windows process, its per-installation resources, PATH migration and application commands |
+| `platform/launcher.py`, `loader/` | Branded Windows process, its per-installation configuration, PATH migration and application commands |
 | `platform/shortcuts.py` | Folders of generated shortcuts the catalog indexes; `store_apps.py` and `windows_tools.py` fill them |
 | `platform/windows_tools.py` | Control Panel tasks, Settings app pages, consoles, system programs and virtual shell folders, named by Windows |
 | `platform/known_folders.py` | Windows known folders: registered `shell:` names, their locations and the `%NAME%` folders |
@@ -152,9 +152,15 @@ has no dependency on the optional Rust search engine or on a particular Python
 minor version. Its checked-in binary and source fingerprint ship as package data;
 source installs need no compiler, and app releases reuse the same host binary.
 
-`platform/launcher.py` configures an installed copy in the user's `.local/bin`
-(or `XDG_BIN_HOME`). Windows resources hold the real interpreter, base Python DLL,
-package directory and entry module. No separate configuration file is needed.
+`platform/launcher.py` copies it unchanged into the user's `.local/bin` (or
+`XDG_BIN_HOME`) and writes `winlauncher.cfg` beside it, which names the real
+interpreter, base Python DLL and package directory, like Python's `pyvenv.cfg`. The
+executable is never modified and stays identical on every computer, so its reputation
+and a false-positive report to a virus scanner's vendor apply to all of them. Up to
+0.28 the paths were resources written into each copy, an unsigned program unknown
+everywhere else; Windows Defender's cloud protection once quarantined those as
+`Bearfoos.A!ml`. `_host_resources` still reads such a host, to replace it only when
+it belongs to this installation.
 CPython's `__PYVENV_LAUNCHER__` preserves the real environment's `sys.executable`;
 pip and Python subprocesses use that interpreter. Application starts use
 `application_command` instead. The GUI host forwards arguments without shell
@@ -169,6 +175,7 @@ The replacement waits for the same data-directory lock. Migration preserves the
 shortcut's original arguments and custom data directory, never enables absent
 autostart, and never replaces an unrelated command or shortcut. Updating a running
 host renames the old image aside; later starts remove it after Windows releases it.
+A moved Python only rewrites the configuration.
 An installation failure is logged and the Python application remains usable.
 
 ## Catalog indexing

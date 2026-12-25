@@ -17,6 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LOADER = ROOT / "loader"
+TARGET = LOADER / "target"  # Explicit: CARGO_TARGET_DIR may point elsewhere.
 OUTPUT = ROOT / "winlauncher" / "platform" / "bin" / "winlauncher-host.exe"
 MANIFEST = OUTPUT.with_suffix(".json")
 SOURCES = (
@@ -98,9 +99,9 @@ def write_icon(path: Path) -> None:
 
 def build() -> None:
     """Compile the resource and dependency-free Rust host without local build paths."""
-    staging = LOADER / "target" / "resources"
+    staging = TARGET / "resources"
     staging.mkdir(parents=True, exist_ok=True)
-    marker = LOADER / "target" / ".nobackup"
+    marker = TARGET / ".nobackup"
     if not marker.exists():
         marker.touch()
     write_icon(staging / "winlauncher.ico")
@@ -124,6 +125,8 @@ def build() -> None:
             "--locked",
             "--manifest-path",
             str(LOADER / "Cargo.toml"),
+            "--target-dir",
+            str(TARGET),
             "--",
             "-C",
             f"link-arg={resource}",
@@ -132,7 +135,7 @@ def build() -> None:
         check=True,
     )
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(LOADER / "target/release/winlauncher-host.exe", OUTPUT)
+    shutil.copyfile(TARGET / "release/winlauncher-host.exe", OUTPUT)
     manifest = {"sources": source_hash(), "binary": hashlib.sha256(OUTPUT.read_bytes()).hexdigest()}
     MANIFEST.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 

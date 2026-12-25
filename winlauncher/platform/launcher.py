@@ -1,15 +1,19 @@
 """Install the branded Python host and keep application starts separate from pip.
 
-The prebuilt executable is independent of the app version. Its installed copy
-holds this installation's paths in Windows resources, so it also works on PATH.
+The prebuilt executable is independent of the app version. Its installed copy is
+never modified: `winlauncher.cfg` beside it holds this installation's paths, so it
+also works on PATH. An executable rewritten on every computer is a new, unknown
+program each time, which virus scanners have quarantined as a suspected trojan.
 """
 
 from __future__ import annotations
 
+import filecmp
 import hashlib
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import sysconfig
@@ -21,12 +25,14 @@ from pathlib import Path
 
 PACKAGE_PARENT = Path(__file__).resolve().parents[2]
 HOST_NAME = "winlauncher.exe"
+CONFIGURATION_SUFFIX = ".cfg"
 HOST_SIGNATURE = "bjspi.WinLauncher.Host.1"
 TEMPLATE = Path(__file__).with_name("bin") / "winlauncher-host.exe"
 RT_RCDATA = 10
 LOAD_LIBRARY_AS_DATAFILE = 0x2
 RESOURCE_NOT_FOUND = {1812, 1813, 1814, 1815}
 ERROR_BAD_EXE_FORMAT = 193
+EMBEDDED_PATHS = ("PYTHON_EXECUTABLE", "PYTHON_LIBRARY", "PYTHON_PACKAGE")
 ENVIRONMENT_BROADCAST_TIMEOUT_MS = 2000
 NO_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 logger = logging.getLogger(__name__)
@@ -34,22 +40,29 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class HostRuntime:
-    """Paths embedded into a host, plus the fingerprint of its original binary."""
+    """The paths a host needs to start this installation."""
 
     python: Path
     library: Path
     package: Path
-    build: str
-    module: str = "winlauncher"
 
-    def resources(self) -> dict[str, str]:
-        return {
-            "PYTHON_EXECUTABLE": str(self.python),
-            "PYTHON_LIBRARY": str(self.library),
-            "PYTHON_PACKAGE": str(self.package),
-            "HOST_BUILD": self.build,
-            "PYTHON_MODULE": self.module,
-        }
+    def configuration(self) -> str:
+        return (
+            "# Written by WinLauncher: where winlauncher.exe finds Python and the application.\n"
+            f"python = {self.python}\n"
+            f"library = {self.library}\n"
+            f"package = {self.package}\n"
+        )
+
+    @classmethod
+    def from_configuration(cls, text: str) -> HostRuntime | None:
+        """Read what `configuration` wrote; an incomplete file returns None."""
+        pairs = (line.partition("=") for line in text.splitlines())
+        values = {name.strip(): value.strip() for name, _, value in pairs}
+        try:
+            return cls(Path(values["python"]), Path(values["library"]), Path(values["package"]))
+        except KeyError:
+            return None
 
 
 def bin_directory() -> Path:
@@ -75,11 +88,31 @@ def _runtime() -> HostRuntime:
     manifest = json.loads(TEMPLATE.with_suffix(".json").read_text(encoding="utf-8"))
     if hashlib.sha256(TEMPLATE.read_bytes()).hexdigest() != manifest["binary"]:
         raise OSError("The WinLauncher host template failed its integrity check.")
-    return HostRuntime(windowless_python(), library, PACKAGE_PARENT, manifest["binary"])
+    return HostRuntime(windowless_python(), library, PACKAGE_PARENT)
+
+
+def configuration_path(host: Path) -> Path:
+    return host.with_suffix(CONFIGURATION_SUFFIX)
 
 
 def read_host(path: Path) -> HostRuntime | None:
-    """Inspect resources without executing the file; a foreign executable returns None."""
+    """The installation a host starts; None for a foreign or an unconfigured executable."""
+    resources = _host_resources(path)
+    if resources is None:
+        return None
+    if resources:
+        return HostRuntime(*(Path(resources[name]) for name in EMBEDDED_PATHS))
+    try:
+        return HostRuntime.from_configuration(configuration_path(path).read_text(encoding="utf-8"))
+    except (FileNotFoundError, UnicodeDecodeError):
+        return None
+
+
+def _host_resources(path: Path) -> dict[str, str] | None:
+    """The paths embedded in a host up to WinLauncher 0.28, empty for a current one.
+
+    Inspects the file without executing it; None means it is no WinLauncher host.
+    """
     import pywintypes
     import win32api
 
@@ -94,13 +127,8 @@ def read_host(path: Path) -> HostRuntime | None:
 
         if text("WINLAUNCHER_HOST") != HOST_SIGNATURE:
             return None
-        return HostRuntime(
-            Path(text("PYTHON_EXECUTABLE")),
-            Path(text("PYTHON_LIBRARY")),
-            Path(text("PYTHON_PACKAGE")),
-            text("HOST_BUILD"),
-            text("PYTHON_MODULE"),
-        )
+        embedded = win32api.EnumResourceNames(module, RT_RCDATA)
+        return {name: text(name) for name in EMBEDDED_PATHS if name in embedded}
     except pywintypes.error as exc:
         if exc.winerror in RESOURCE_NOT_FOUND or exc.winerror == ERROR_BAD_EXE_FORMAT:
             return None
@@ -113,7 +141,17 @@ def read_host(path: Path) -> HostRuntime | None:
 
 
 def _belongs_here(runtime: HostRuntime) -> bool:
-    return runtime.module == "winlauncher" and runtime.package == PACKAGE_PARENT
+    return runtime.package == PACKAGE_PARENT
+
+
+def _check_replaceable(target: Path) -> None:
+    """Raise FileExistsError when the command belongs to something else."""
+    existing = read_host(target)
+    if existing is not None:
+        if not _belongs_here(existing):
+            raise FileExistsError(f"Another WinLauncher installation owns {target}")
+    elif target.exists() and _host_resources(target) is None:
+        _check_old_entry_point(target)
 
 
 def _check_old_entry_point(path: Path) -> None:
@@ -155,24 +193,24 @@ def _shebang_interpreter(data: bytes, archive_start: int) -> Path | None:
         return None
 
 
-def write_host(path: Path, runtime: HostRuntime) -> None:
-    """Configure a new copy; the caller publishes it only after all resources succeed."""
-    import pywintypes
-    import win32api
+def write_host(target: Path, runtime: HostRuntime) -> None:
+    """Configure the host, then replace its executable unless it is the shipped one.
 
-    path.write_bytes(TEMPLATE.read_bytes())
-    update = None
-    try:
-        update = win32api.BeginUpdateResource(str(path), False)
-        for name, value in runtime.resources().items():
-            win32api.UpdateResource(update, RT_RCDATA, name, (value + "\0").encode("utf-16-le"), 0)
-        win32api.EndUpdateResource(update, False)
-        update = None
-    except pywintypes.error as exc:
-        raise OSError(f"Cannot configure the WinLauncher host: {exc.strerror}") from exc
-    finally:
-        if update is not None:
-            win32api.EndUpdateResource(update, True)
+    In this order an interruption leaves a working host: an older executable
+    ignores the configuration, a current one finds it complete.
+    """
+    with tempfile.TemporaryDirectory(prefix="winlauncher-host-", dir=target.parent) as directory:
+        staged = Path(directory) / target.name
+        configuration = configuration_path(staged)
+        configuration.write_text(runtime.configuration(), encoding="utf-8")
+        configuration.replace(configuration_path(target))
+        if not _is_shipped(target):
+            shutil.copyfile(TEMPLATE, staged)
+            _publish(staged, target)
+
+
+def _is_shipped(host: Path) -> bool:
+    return host.is_file() and filecmp.cmp(TEMPLATE, host, shallow=False)
 
 
 def _publish(temporary: Path, target: Path) -> None:
@@ -191,10 +229,10 @@ def _publish(temporary: Path, target: Path) -> None:
 
 
 def _clean_previous(folder: Path) -> None:
+    """Remove images `_publish` renamed aside, once nothing runs them anymore."""
     for path in folder.glob("winlauncher-*.old.exe"):
         try:
-            runtime = read_host(path)
-            if runtime is not None and _belongs_here(runtime):
+            if _host_resources(path) is not None:
                 path.unlink()
         except OSError:
             pass  # A previous process may still be finishing its shutdown.
@@ -209,19 +247,10 @@ def install_launcher() -> Path | None:
         return None
     runtime = _runtime()
     target = bin_directory() / HOST_NAME
-    existing = read_host(target)
-    if existing is not None and not _belongs_here(existing):
-        raise FileExistsError(f"Another WinLauncher installation owns {target}")
-    if target.exists() and existing is None:
-        _check_old_entry_point(target)
+    _check_replaceable(target)
     target.parent.mkdir(parents=True, exist_ok=True)
-    if existing != runtime:
-        with tempfile.TemporaryDirectory(
-            prefix="winlauncher-host-", dir=target.parent
-        ) as directory:
-            temporary = Path(directory) / HOST_NAME
-            write_host(temporary, runtime)
-            _publish(temporary, target)
+    if read_host(target) != runtime or not _is_shipped(target):
+        write_host(target, runtime)
         logger.info("Installed WinLauncher host: %s", target)
     _clean_previous(target.parent)
     _add_to_user_path(target.parent)

@@ -1,27 +1,27 @@
 //! Keep Python, Qt and the tray icon in WinLauncher's own process image.
 //!
-//! Installation writes the interpreter, DLL and package directory as UTF-16
-//! Windows resources. The executable itself has no Python-version dependency.
+//! `winlauncher.cfg` beside the executable names the interpreter, its DLL and the
+//! package directory. The executable itself stays the shipped one, byte for byte,
+//! on every computer: virus scanners distrust a program that each installation
+//! rewrites, and only an identical file can be known to them.
 
 #![windows_subsystem = "windows"]
 
-use std::ffi::{c_void, OsStr, OsString};
+use std::ffi::{c_void, OsStr};
 use std::io;
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::ptr::null_mut;
 
-const RT_RCDATA: usize = 10;
 const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: u32 = 0x100;
 const LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: u32 = 0x1000;
 const MB_ICONERROR: u32 = 0x10;
+const CONFIGURATION_EXTENSION: &str = "cfg";
+const ENTRY_MODULE: &str = "winlauncher";
+const REPAIR_HINT: &str = "Start WinLauncher through Python to repair its launcher.";
 
 #[link(name = "kernel32")]
 extern "system" {
-    fn FindResourceW(module: *mut c_void, name: *const u16, kind: *const u16) -> *mut c_void;
-    fn LoadResource(module: *mut c_void, resource: *mut c_void) -> *mut c_void;
-    fn LockResource(resource: *mut c_void) -> *const u8;
-    fn SizeofResource(module: *mut c_void, resource: *mut c_void) -> u32;
     fn SetDefaultDllDirectories(flags: u32) -> i32;
     fn AddDllDirectory(path: *const u16) -> *mut c_void;
     fn LoadLibraryExW(path: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
@@ -37,38 +37,53 @@ fn wide(text: &OsStr) -> Vec<u16> {
     text.encode_wide().chain(Some(0)).collect()
 }
 
-fn resource(name: &str) -> Result<OsString, String> {
-    let name_wide = wide(OsStr::new(name));
-    // These resources belong to this executable; no external DLL is executed.
-    unsafe {
-        let found = FindResourceW(null_mut(), name_wide.as_ptr(), RT_RCDATA as *const u16);
-        if found.is_null() {
+/// Where this installation keeps Python and WinLauncher's package.
+#[derive(Debug, PartialEq)]
+struct Runtime {
+    python: PathBuf,
+    library: PathBuf,
+    package: PathBuf,
+}
+
+impl Runtime {
+    fn load() -> Result<Self, String> {
+        let file = std::env::current_exe()
+            .map_err(|error| error.to_string())?
+            .with_extension(CONFIGURATION_EXTENSION);
+        let text = std::fs::read_to_string(&file)
+            .map_err(|error| format!("Cannot read {}: {error}. {REPAIR_HINT}", file.display()))?;
+        let runtime = Self::parse(&text)?;
+        if !runtime.python.is_file() || !runtime.library.is_file() || !runtime.package.is_dir() {
             return Err(format!(
-                "Missing {name}. Start WinLauncher through Python to repair its launcher."
+                "WinLauncher's Python installation has moved or was removed. {REPAIR_HINT}"
             ));
         }
-        let size = SizeofResource(null_mut(), found) as usize;
-        let data = LockResource(LoadResource(null_mut(), found));
-        if data.is_null() || size < 2 || !size.is_multiple_of(2) {
-            return Err(format!("Invalid launcher resource: {name}"));
-        }
-        let units = std::slice::from_raw_parts(data.cast::<u16>(), size / 2);
-        let text = units.strip_suffix(&[0]).unwrap_or(units);
-        if text.is_empty() || text.contains(&0) {
-            return Err(format!("Invalid launcher resource: {name}"));
-        }
-        Ok(OsString::from_wide(text))
+        Ok(runtime)
+    }
+
+    /// Read `name = value` lines, as in Python's own `pyvenv.cfg`.
+    fn parse(text: &str) -> Result<Self, String> {
+        let path = |name: &str| {
+            text.lines()
+                .filter_map(|line| line.split_once('='))
+                .find(|(key, _)| key.trim() == name)
+                .map(|(_, value)| PathBuf::from(value.trim()))
+                .ok_or_else(|| format!("The launcher configuration lacks {name}. {REPAIR_HINT}"))
+        };
+        Ok(Self {
+            python: path("python")?,
+            library: path("library")?,
+            package: path("package")?,
+        })
     }
 }
 
 fn run() -> Result<i32, String> {
-    let python = PathBuf::from(resource("PYTHON_EXECUTABLE")?);
-    let library = PathBuf::from(resource("PYTHON_LIBRARY")?);
-    let package = PathBuf::from(resource("PYTHON_PACKAGE")?);
-    let entry_module = resource("PYTHON_MODULE")?;
-    if !python.is_file() || !library.is_file() || !package.is_dir() {
-        return Err("WinLauncher's Python installation has moved or was removed. Start it through Python to repair its launcher.".into());
-    }
+    let Runtime {
+        python,
+        library,
+        package,
+    } = Runtime::load()?;
     std::env::set_current_dir(&package).map_err(|error| error.to_string())?;
     // CPython consumes this during path initialization, preserving the real venv
     // interpreter for pip and Python subprocesses rather than the branded host.
@@ -105,7 +120,7 @@ fn run() -> Result<i32, String> {
             return Err("The Python DLL does not export Py_Main.".into());
         }
         let py_main: unsafe extern "C" fn(i32, *mut *mut u16) -> i32 = std::mem::transmute(address);
-        let arguments = [python.into_os_string(), "-m".into(), entry_module]
+        let arguments = [python.into_os_string(), "-m".into(), ENTRY_MODULE.into()]
             .into_iter()
             .chain(std::env::args_os().skip(1));
         let mut strings: Vec<Vec<u16>> = arguments.map(|text| wide(&text)).collect();
@@ -132,6 +147,8 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
 
     #[test]
     fn windows_arguments_preserve_unicode_and_spaces() {
@@ -139,5 +156,23 @@ mod tests {
         let encoded = wide(original);
         assert_eq!(encoded.last(), Some(&0));
         assert_eq!(OsString::from_wide(&encoded[..encoded.len() - 1]), original);
+    }
+
+    #[test]
+    fn configuration_preserves_unicode_spaces_and_equal_signs() {
+        let text = "# A comment\r\npython = C:\\Grüße 日本語\\a=b\\pythonw.exe\r\n\
+                    library = C:\\python312.dll\r\npackage = D:\\Win Launcher\r\n";
+        let expected = Runtime {
+            python: "C:\\Grüße 日本語\\a=b\\pythonw.exe".into(),
+            library: "C:\\python312.dll".into(),
+            package: "D:\\Win Launcher".into(),
+        };
+        assert_eq!(Runtime::parse(text), Ok(expected));
+    }
+
+    #[test]
+    fn configuration_names_what_is_missing() {
+        let error = Runtime::parse("python = C:\\pythonw.exe\npackage = D:\\App").unwrap_err();
+        assert!(error.contains("lacks library"), "{error}");
     }
 }

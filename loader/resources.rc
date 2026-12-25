@@ -1,8 +1,8 @@
 1 ICON "winlauncher.ico"
 
 1 VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION 1,1,0,0
+PRODUCTVERSION 1,1,0,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0
 FILEOS 0x40004L
@@ -12,12 +12,14 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
+            VALUE "CompanyName", "WinLauncher contributors\0"
             VALUE "FileDescription", "WinLauncher\0"
-            VALUE "FileVersion", "1.0.0\0"
+            VALUE "FileVersion", "1.1.0\0"
             VALUE "InternalName", "winlauncher-host\0"
+            VALUE "LegalCopyright", "Copyright (c) 2026 WinLauncher contributors. MIT License.\0"
             VALUE "OriginalFilename", "winlauncher.exe\0"
             VALUE "ProductName", "WinLauncher\0"
-            VALUE "ProductVersion", "1.0.0\0"
+            VALUE "ProductVersion", "1.1.0\0"
         END
     END
     BLOCK "VarFileInfo"
