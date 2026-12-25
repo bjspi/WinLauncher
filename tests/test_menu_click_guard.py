@@ -25,6 +25,8 @@ class MenuClickGuardTest(unittest.TestCase):
         quit_action.triggered.connect(lambda: quits.append(True))
         clock = self.enterContext(patch("winlauncher.ui.menus.time"))
         clock.monotonic.return_value = 10.0
+        # Pending focus changes of a window an earlier test closed would close the menu.
+        self.app.processEvents()
         menu.popup(QPoint(200, 200))
         QTest.qWaitForWindowExposed(menu)
         menu.repaint()  # the guard counts from the first paint
