@@ -32,6 +32,23 @@ class FindTest(unittest.TestCase):
         self.assertEqual(find("  ", entries), [])
         self.assertEqual(find("close explorer", entries), [])
 
+    def test_other_words_for_a_setting_find_it_after_literal_matches(self):
+        entries = [
+            SettingEntry(0, "General", "Center search bar", "", ("position", "Mitte")),
+            SettingEntry(1, "Commands", "Position", "Their place in the menu."),
+            SettingEntry(2, "General", "Close after", "", ("time out", "schließen")),
+        ]
+        for query, titles in (
+            ("position", ["Position", "Center search bar"]),
+            ("mitte", ["Center search bar"]),
+            ("SCHLIESSEN close", ["Close after"]),  # One word shown, one only known.
+            ("out", ["Close after"]),
+            ("sition", ["Position"]),  # Not in the middle of a word nobody sees.
+            ("position close", []),
+        ):
+            with self.subTest(query=query):
+                self.assertEqual([entry.title for entry in find(query, entries)], titles)
+
 
 class SettingsSearchTest(unittest.TestCase):
     @classmethod
@@ -43,7 +60,7 @@ class SettingsSearchTest(unittest.TestCase):
         self.dialog = SettingsDialog(Settings(), save=self.persist, website_icons=WebsiteIcons())
         self.addCleanup(self.dialog.deleteLater)
         self.dialog.show()
-        self.search = self.dialog.search
+        self.search = self.dialog.navigation.search
 
     def type(self, text: str) -> list[str]:
         self.search.field.setText(text)
@@ -52,22 +69,41 @@ class SettingsSearchTest(unittest.TestCase):
     def test_results_replace_the_pages_until_the_text_is_cleared(self):
         self.assertEqual(self.type("no such setting anywhere"), [NO_MATCH])
         QTest.keyClick(self.search.field, Qt.Key.Key_Return)
-        self.assertEqual(self.dialog.nav.currentRow(), 0)
-        self.assertFalse(self.dialog.nav.isVisible())
+        self.assertEqual(self.dialog.navigation.list.currentRow(), 0)
+        self.assertFalse(self.dialog.navigation.list.isVisible())
         QTest.keyClick(self.search.field, Qt.Key.Key_Escape)  # Clears the text, keeps the dialog.
         self.assertEqual(self.search.field.text(), "")
         self.assertTrue(self.dialog.isVisible())
-        self.assertTrue(self.dialog.nav.isVisible())
+        self.assertTrue(self.dialog.navigation.list.isVisible())
         self.assertFalse(self.search.results.isVisible())
+
+    def test_settings_are_found_by_other_words_in_english_and_german(self):
+        for query, expected in (
+            ("hotkey", "Shortcuts"),
+            ("tastenk", "Shortcuts"),
+            ("autostart", "Start with Windows\nGeneral"),
+            ("vorschau", "File preview\nGeneral"),
+            ("intervall", "Full refresh every\nSearch folders"),
+            ("priority", "Folder priorities\nRanking"),
+            ("lesezeichen", "Websites"),
+        ):
+            with self.subTest(query=query):
+                self.assertIn(expected, self.type(query))
+
+    def test_what_the_tray_menu_holds_is_named_but_opens_nothing(self):
+        self.assertEqual(self.type("update"), ["Check for updates…\nIn the tray menu"])
+        QTest.keyClick(self.search.field, Qt.Key.Key_Return)
+        self.assertEqual(self.dialog.navigation.list.currentRow(), 0)
+        self.assertEqual(self.type("history"), ["Clear search history\nIn the tray menu"])
 
     def test_enter_opens_the_page_and_lights_up_the_row_without_saving(self):
         self.type("fuzzy")
         QTest.keyClick(self.search.field, Qt.Key.Key_Return)
         self.app.processEvents()
-        self.assertEqual(self.dialog.nav.currentItem().text(), "Explorer & dialogs")
+        self.assertEqual(self.dialog.navigation.list.currentItem().text(), "Explorer & dialogs")
         rows = [
             entry.widget
-            for entry in self.dialog._searchable()
+            for entry in self.dialog.navigation.entries()
             if entry.title == "Fuzzy matching for tools"
         ]
         self.assertTrue(rows[0].property("found"))

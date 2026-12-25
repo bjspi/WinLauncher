@@ -92,7 +92,7 @@ and replaces it, and your settings and catalog stay. You can
 a `winlauncher` command that starts without a console window:
 
 ```powershell
-pipx install "winlauncher[rust] @ git+https://github.com/bjspi/WinLauncher.git@v0.28.0"
+pipx install "winlauncher[rust] @ git+https://github.com/bjspi/WinLauncher.git@v0.28.1"
 winlauncher --show
 ```
 
@@ -173,7 +173,9 @@ home page. URLs without `%s` open the exact saved page. Search text keeps its ca
 spaces and punctuation and is URL-encoded automatically. Website keywords work
 in the global launcher with the **All** filter; Explorer searches keep their file
 behavior. Keywords are unique regardless of case. Settings saves every change by
-itself, typed text once you pause typing; there is no Save button.
+itself, typed text once you pause typing; there is no Save button. An entry you have
+not finished says what it lacks and holds back nothing else, and **Undo remove**
+brings removed entries back.
 Favicons load in the background directly from each site's
 `/favicon.ico`; unavailable icons use a globe.
 
@@ -271,7 +273,7 @@ from 1 to 9. For example, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd> runs the
 | <kbd>Esc</kbd> | Hide (indexing keeps running in the tray) |
 
 Click the icon at the right of the bar for the **All / Apps / Files / Folders**
-filters, refresh, an expanded view, settings, About and restart. Drag the bar
+filters, refresh, an expanded view that stays on, settings, About and restart. Drag the bar
 anywhere and it opens there next time, on whichever screen; drag its left or right
 edge to make it wider or narrower. **Center search bar** in that menu, the tray menu
 or Settings brings it back to the middle.
@@ -519,8 +521,8 @@ typing a project's name finds its folder before anything inside.
 
 **Analyze…** on the same page looks at where the catalog piles up entries you never
 opened and suggests a depth, the projects switch or a low rank, each with how many
-entries it touches and how many of those you opened. Ticked suggestions fill in the
-settings; nothing changes before you save.
+entries it touches and how many of those you opened. Ticked suggestions change the
+settings at once.
 
 **Settings → Exclusions** takes absolute folders (drag & drop works), file/folder-name
 patterns with `*`, `?` and `[…]` wildcards, and marker file names. Defaults:
@@ -552,17 +554,18 @@ Android/**/build             build folders at any depth below an Android folder
 D:\Archive\*\cache           starts with a drive, so it matches only from D:\
 ```
 
-**Settings → Ranking** boosts or demotes folders, one rule per line:
+**Settings → Ranking** lifts or lowers folders. Add one, then choose its level and a
+boost from -100 to 100 that fine-tunes the order within the level:
 
-```text
-25  | D:\Projects | high
--20 | D:\Archive  | low
-0   | D:\Private  | ignored
-```
+| Level | What lies in the folder… |
+| --- | --- |
+| **High** | comes before everything else |
+| **Normal** | is ordered by its boost alone |
+| **Low** | shows only when nothing better matches |
+| **Hidden** | never shows |
 
-**Advanced rules** add filename-regex, extension and Windows-attribute rules.
-`ignored` hides an item completely, `low` makes it a fallback, `high` lifts it to
-the top group; the number fine-tunes the order.
+**Advanced rules**, folded below, do the same by file name (regular expression),
+extension or Windows attribute, written as JSON.
 
 ## 🖼️ A closer look
 

@@ -12,8 +12,9 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
+from winlauncher.ui.info_dialog import InfoDialog
 from winlauncher.ui.theme import app_icon
-from winlauncher.ui.widgets import Card, InfoDialog, ToggleSwitch, key_caps
+from winlauncher.ui.widgets import Card, ToggleSwitch, key_caps
 
 WELCOME_WIDTH = 560
 SHOWN_FOLDERS = 4  # More are summarized as a count.
@@ -47,8 +48,9 @@ class WelcomeDialog(InfoDialog):
         self.add_widget(_centered(key_caps(*SHORTCUTS, large=True)))
         self.add_facts([("Searches", _folders_text(folders)), ("Tips", _tips_text())])
         # On at first: a launcher is wanted after every sign-in; one click turns it off.
-        self.autostart = ToggleSwitch("Start WinLauncher when I sign in to Windows")
-        self.autostart.setChecked(autostart_available)
+        self.autostart = ToggleSwitch(
+            "Start WinLauncher when I sign in to Windows", checked=autostart_available
+        )
         if autostart_available:
             card = Card()
             card.add_row("Start with Windows", "You can change this in Settings.", self.autostart)

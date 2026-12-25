@@ -574,7 +574,9 @@ the user's known folders such as Desktop and Downloads), the name with
 matched characters highlighted, the containing folder and a `Ctrl+1`…`Ctrl+9`
 shortcut that opens that row. Messages (no matches, invalid query, failures),
 the result count and persistent problems appear below the results only when
-present. The bar can be dragged by its empty areas.
+present. The type filter buttons keep their place at the lower right with and
+without results. The empty field names what is searched and that `?` lists the
+filters. The bar can be dragged by its empty areas.
 
 The launcher bar opens on the cursor's screen, centered and with its top at a
 fifth of the screen height. Dragging the shadow beside its left or right edge
@@ -585,12 +587,13 @@ whichever screen it opens on, horizontally relative to the room the bar leaves
 free and vertically relative to the screen height, kept on screen. Resizing a
 centered bar keeps it centered. **Center search bar** in the bar's menu, the tray
 menu and Settings → General shows the same state and applies at once; choosing
-it centers the open bar. Widths and position are remembered across starts in
-`<data>/launcher-bar.json`, apart from the settings; an unreadable file only
-loses them. The Explorer bar keeps its fixed width and dock position.
+it centers the open bar. Widths, position and **Expanded view** are remembered
+across starts in `<data>/launcher-bar.json`, apart from the settings; an
+unreadable file only loses them. The Explorer bar keeps its fixed width and dock position.
 
 **File preview** (`file_preview`, default false) under Settings → General lets Alt+P
-(or F3) open a pane beside the launcher bar's results; the same key closes it. The bar widens
+(or F3) open a pane beside the launcher bar's results; the same key closes it. While it
+is off, the keys say so in the launcher bar and where to turn it on. The bar widens
 by the pane (380 pixels) without changing its remembered width, and the pane is at
 least 320 pixels high. Whether the pane was left open is remembered in
 `<data>/launcher-bar.json`, and the launcher bar opens the same way, also after a
@@ -812,8 +815,7 @@ program its reparse data names. Icons load when the menu first shows them and ar
 kept until the commands change; a command without one shows none. In a menu with
 icons, every title starts in the same column. **Duplicate** in the settings copies
 the selected command below it, for variants such as Claude Code and Codex.
-**Remove selected** asks for confirmation first. The menu shows the commands in
-the list's order; dragging one in the list moves it.
+The menu shows the commands in the list's order; dragging one in the list moves it.
 
 A command may use Alt, Shift, Alt+Shift, Ctrl+Shift or Ctrl+Alt (stored as
 `"shortcut"`, empty for none). Modifier+Enter runs it on the selected result and
@@ -1107,7 +1109,13 @@ Search folders. Later starts never show it.
 Settings pages are built when first shown. **Search settings**, above the page
 list (Ctrl+F), finds pages and each titled row of their cards, plugin cards
 included: every typed word must appear, ignoring case, in the title, description
-or page name; title matches come first. The matches replace the page list while
+or page name, or start one of the setting's search words. Title matches come
+first, those of search words last. Search words are other words people look for a
+setting by, in English and German, such as hotkey and Tastenkürzel for Shortcuts.
+Each setting declares its own beside its title (`search_words` of `Card` rows,
+`PageSpec` and a plugin's `PluginOption`); they are never shown. Check for updates
+and Clear search history, which people look for here, are listed with where they
+are, the tray menu, and open nothing. The matches replace the page list while
 text is typed, each with its page below it, and for a plugin card's rows the page
 and the plugin, such as Plugins › Jira, so the plugin's name finds them
 too; a plugin's card is found under Plugins and opens the plugin's page. The
@@ -1233,10 +1241,23 @@ from uv refuse pip), closes a running instance and starts the new one. Git never
 stopped after two minutes.
 
 Search folders and excluded directories accept folders dragged from Explorer,
-several at once; dropped files are ignored and duplicates are skipped. **Remove
-selected** asks nothing: **Undo remove** beside it brings the folders back in their
-places with their depths, one removal after the other, until a folder is added or
-Settings closes.
+several at once; dropped files are ignored and duplicates are skipped. In every
+list of Settings (folders, exclusions, folder priorities, websites and commands)
+**Remove selected** asks nothing: **Undo remove** beside it brings the entries back
+in their places with everything set for them, one removal after the other, until
+Settings closes. Adding a folder ends it for that list, which could otherwise name a
+folder twice.
+
+Search folders groups its settings into the folders themselves, **Apps and Windows**
+and **Catalog**. The full refresh interval is shown in minutes; the settings file
+keeps `rescan_seconds`, and an interval of odd seconds set there stays until the
+field is changed.
+
+**Settings → Ranking** lists the folders with a priority of their own. The selected
+ones get a level (High, Normal, Low, or Hidden for `ignored`) and a boost beside
+the buttons, and a row shows both, such as `D:\Projects · High · +25`. Added folders
+are selected, so their level can be chosen at once. **Advanced rules**, folded
+below, edits the name, extension and attribute rules as JSON.
 
 Explorer typing uses a 396-pixel-wide surface with 25-pixel one-line rows, 16-pixel
 icons and up to six visible results. The search enumerates only the current
@@ -1319,9 +1340,12 @@ changes are written, and each save applies like any other (`apply_settings`), so
 a new search folder rescans then. While a change waits, the footer shows a spinner
 with Saving…, then Settings saved., which fades out after 2.5 s. There is no Save
 or Cancel, only **Close**. Edits
-that are not valid yet, such as half-typed JSON rules, are not saved: the footer
-names the problem in red until they are, and closing then asks before it drops
-them. A file that cannot be written is named there too, without asking on close.
+that are not valid yet, such as a website without a keyword or half-typed JSON
+rules, hold back only the fields they are read with (`PageSpec.readers`): the rest
+of the page and every other page is saved. The reason stands in red below the field,
+and with the page's name in the footer, until the edit is valid; closing then asks
+before it drops it. A website or command just added, with nothing typed yet, does not count.
+A file that cannot be written is named in the footer too, without asking on close.
 Quitting WinLauncher closes Settings first, saving its valid edits and dropping
 others unasked. Autostart and Center search bar are no settings and apply at once.
 No button in Settings becomes the dialog's default: Enter in a field neither presses

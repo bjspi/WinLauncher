@@ -15,8 +15,9 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QPlainTextEdit, QPushButton, QWidget
 
 from winlauncher.ui.dialogs import run_modal
+from winlauncher.ui.info_dialog import INFO_DIALOG_WIDTH, INFO_ICON_SIZE, InfoDialog
+from winlauncher.ui.line_icons import line_icon
 from winlauncher.ui.theme import colors
-from winlauncher.ui.widgets import INFO_DIALOG_WIDTH, INFO_ICON_SIZE, InfoDialog, line_icon
 
 DETAILS_WIDTH = 640  # Shown details widen the dialog: diffs and git output need room.
 DETAILS_HEIGHT = 280  # The details scroll instead of growing past the screen.

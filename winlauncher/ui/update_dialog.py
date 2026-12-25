@@ -11,8 +11,8 @@ from PySide6.QtWidgets import QApplication, QLineEdit
 
 from winlauncher import __version__
 from winlauncher.releases import Release
+from winlauncher.ui.info_dialog import InfoDialog
 from winlauncher.ui.messages import UPDATE, badge
-from winlauncher.ui.widgets import InfoDialog
 
 UPDATE_DIALOG_WIDTH = 620  # Most of the install command stays visible.
 

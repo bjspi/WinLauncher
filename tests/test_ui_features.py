@@ -95,7 +95,7 @@ class FolderFeaturesTest(unittest.TestCase):
         from PySide6.QtCore import Qt
         from PySide6.QtWidgets import QFileDialog, QWidget
 
-        from winlauncher.ui.widgets import pick_path
+        from winlauncher.ui.file_pickers import pick_path
 
         seen = []
 
@@ -618,8 +618,9 @@ class BarPlacementTest(unittest.TestCase):
             for text in ("{", "[]", '{"compact_width": "wide", "position": {"x": "left"}}'):
                 path.write_text(text, encoding="utf-8")
                 placement = BarPlacement(path)
-                self.assertEqual(placement.width(expanded=False), COMPACT_WIDTH)
-                self.assertEqual(placement.width(expanded=True), EXPANDED_WIDTH)
+                self.assertFalse(placement.expanded)
+                self.assertEqual(placement.width, COMPACT_WIDTH)
+                self.assertEqual(placement.expanded_width, EXPANDED_WIDTH)
                 self.assertTrue(placement.centered)
             path.write_text('{"compact_width": 10}', encoding="utf-8")
-            self.assertEqual(BarPlacement(path).width(expanded=False), MIN_WIDTH)
+            self.assertEqual(BarPlacement(path).width, MIN_WIDTH)

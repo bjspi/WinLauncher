@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -36,10 +35,11 @@ class UnfinishedEntryTest(LauncherTest):
     def test_an_unfinished_entry_does_not_take_over_typing_in_another(self):
         dialog = self.settings_dialog(self.controller.settings, save=Mock())
         self.addCleanup(dialog.deleteLater)
-        for page, add in (("Commands", "add_command"), ("Websites", "add_website")):
+        for page in ("Commands", "Websites"):
             dialog.show_page(page)
             editor = dialog.menu_commands if page == "Commands" else dialog.websites
-            getattr(editor, add)()
+            editor.add_entry()
+            editor.title.setText("Half")
             editor.list.setCurrentRow(0)
             before = editor.title.text()
             editor.title.end(False)
@@ -50,16 +50,89 @@ class UnfinishedEntryTest(LauncherTest):
                 dialog.read_settings()  # Still named as the reason nothing is saved.
             editor.list.takeItem(editor.list.count() - 1)
 
+    def test_an_unfinished_entry_holds_back_only_its_own_page(self):
+        saved = []
+        dialog = self.settings_dialog(self.controller.settings, save=saved.append)
+        self.addCleanup(dialog.deleteLater)
+        dialog.show_page("Websites")
+        websites, status = dialog.websites, dialog.edits.save_status
+        websites.add_entry()
+        dialog.edits.save_timer.timeout.emit()
+        self.assertEqual((saved, status.text()), ([], ""))  # Nothing typed yet, nothing wrong.
+        websites.title.setText("Half")
+        dialog.general.limit.setValue(25)
+        dialog.edits.save_timer.timeout.emit()
+        self.assertEqual([settings.max_results for settings in saved], [25])
+        self.assertEqual(saved[0].websites, self.controller.settings.websites)
+        self.assertIn("Websites not saved: Website 8:", status.text())
+        self.assertFalse(websites.note.isHidden())
+        websites.keyword.setText("half")
+        websites.url.setText("https://example.org/?q=%s")
+        dialog.edits.save_timer.timeout.emit()
+        self.assertEqual(saved[-1].websites[-1].keyword, "half")
+        self.assertEqual(status.text(), "Settings saved.")
+        self.assertTrue(websites.note.isHidden())
+        websites.keyword.setText("")
+        dialog.general.limit.setValue(30)
+        with patch("winlauncher.ui.settings_edits.ask", return_value=True):
+            dialog.reject()  # Close anyway: only the unfinished edit is dropped.
+        self.assertEqual((saved[-1].max_results, saved[-1].websites[-1].keyword), (30, "half"))
 
-class RuleInputTest(unittest.TestCase):
-    def test_invalid_rules_report_the_bad_field_or_line(self):
-        from winlauncher.ui.ranking_settings import parse_advanced_rules, parse_folder_priorities
+
+class RankingTest(LauncherTest):
+    def test_unknown_advanced_rules_are_refused(self):
+        from winlauncher.ui.ranking_settings import parse_advanced_rules
 
         with self.assertRaises(ValueError):
             parse_advanced_rules('{"extension_priority": []}')
-        with self.assertRaisesRegex(ValueError, "line 2"):
-            parse_folder_priorities("10 | D:/work\nmany | D:/other")
-        self.assertEqual(parse_folder_priorities("10 | D:/work | high")[0].weight, 10)
+
+    def test_folders_get_a_level_and_a_boost_of_their_own(self):
+        work, archive = str(self.root / "Work"), str(self.root / "Archive")
+        rules = (FolderPriority(work, 25, "high"), FolderPriority(archive, 0, "ignored"))
+        saved = []
+        dialog = self.settings_dialog(
+            replace(self.controller.settings, folder_priorities=rules), save=saved.append
+        )
+        self.addCleanup(dialog.deleteLater)
+        dialog.show_page("Ranking")
+        folders = dialog.ranking.folders
+        texts = [folders.list.item(row).text() for row in range(folders.list.count())]
+        self.assertEqual(texts, [f"{work}   ·   High   ·   +25", f"{archive}   ·   Hidden"])
+        self.assertEqual(dialog.read_settings().folder_priorities, rules)
+        self.assertFalse(folders.level.isEnabled() or folders.boost.isEnabled())
+        folders.list.setCurrentRow(1)
+        self.assertEqual((folders.level.currentText(), folders.boost.value()), ("Hidden", 0))
+        self.assertEqual(folders.rules(), rules)  # Showing a rule does not change any.
+        folders.add_folders([self.root / "New"])
+        self.assertTrue(folders.level.isEnabled())  # Added ones are selected at once.
+        folders.level.setCurrentIndex(folders.level.findText("Low"))
+        folders.level.activated.emit(folders.level.currentIndex())
+        folders.boost.setText("-15")
+        dialog.edits.save_timer.timeout.emit()
+        self.assertEqual(
+            saved[-1].folder_priorities,
+            (*rules, FolderPriority(str(self.root / "New"), -15, "low")),
+        )
+        dialog.ranking.lower_folder(work.upper())  # Listed already: its rule changes.
+        self.assertEqual(len(folders.rules()), 3)
+        self.assertEqual(folders.rules()[0].search_priority, "low")
+
+    def test_advanced_rules_are_folded_and_hold_back_no_folder_priority(self):
+        saved = []
+        dialog = self.settings_dialog(self.controller.settings, save=saved.append)
+        self.addCleanup(dialog.deleteLater)
+        dialog.show_page("Ranking")
+        ranking = dialog.ranking
+        self.assertTrue(ranking.rules_block.isHidden())
+        ranking.fold_button.click()
+        self.assertFalse(ranking.rules_block.isHidden())
+        ranking.rule_json.setPlainText("{")
+        ranking.rank_projects.setChecked(True)
+        dialog.edits.save_timer.timeout.emit()
+        self.assertTrue(saved[-1].rank_code_projects)
+        self.assertIn("not valid JSON", ranking.rules_note.text())
+        ranking.fold_button.click()
+        self.assertTrue(ranking.rules_block.isHidden())
 
 
 class SettingsFlowTest(LauncherTest):
@@ -247,6 +320,16 @@ class SettingsFlowTest(LauncherTest):
         self.assertEqual(field.text(), "5")
         dialog.deleteLater()
 
+    def test_the_refresh_interval_is_shown_in_minutes_and_kept_until_changed(self):
+        settings = replace(self.controller.settings, rescan_seconds=90)  # From the file.
+        dialog = self.settings_dialog(settings)
+        self.addCleanup(dialog.deleteLater)
+        dialog.show_page("Search folders")
+        self.assertEqual(dialog.folders.scan_interval.text(), "2")
+        self.assertEqual(dialog.read_settings(), settings)
+        dialog.folders.scan_interval.setText("45")
+        self.assertEqual(dialog.read_settings().rescan_seconds, 45 * 60)
+
     def test_search_settings_save_and_refresh_without_reindexing(self):
         c = self.controller
         self.window.set_scope(self.root)
@@ -345,8 +428,8 @@ class SettingsFlowTest(LauncherTest):
     def test_settings_open_their_folder_and_show_the_log_file(self):
         folder = Path(r"C:\WinLauncher data")
         with (
-            patch("winlauncher.ui.settings.open_data_folder") as opened,
-            patch("winlauncher.ui.settings.show_log_file") as shown,
+            patch("winlauncher.ui.settings_sidebar.open_data_folder") as opened,
+            patch("winlauncher.ui.settings_sidebar.show_log_file") as shown,
         ):
             dialog = self.settings_dialog(self.controller.settings, data_dir=folder)
             links = {
@@ -369,8 +452,7 @@ class SettingsFlowTest(LauncherTest):
         saved = []
         dialog = self.settings_dialog(self.controller.settings, save=saved.append)
         dialog.show()
-        dialog.show_page("Advanced rules")
-        dialog.show_page("Advanced rules")
+        dialog.show_page("Ranking")
         dialog.ranking.rule_json.setPlainText("{")
         dialog.edits.save_timer.timeout.emit()
         self.assertEqual(saved, [])
@@ -417,12 +499,15 @@ class SettingsFlowTest(LauncherTest):
         settings = replace(self.controller.settings, max_results=33, double_ctrl_ms=400)
         dialog = self.settings_dialog(settings)
         self.addCleanup(dialog.deleteLater)
-        self.assertFalse(hasattr(dialog, "unknown_field"))
-        self.assertEqual(dialog._built, {0})  # Only General, the page shown first.
+
+        def built() -> list[str]:
+            return [spec.title for spec in dialog.navigation.built_pages()]
+
+        self.assertEqual(built(), ["General"])  # The page shown first.
         self.assertEqual(dialog.read_settings(), settings)
         dialog.general.limit.setValue(44)
         dialog.show_page("Ranking")
-        self.assertEqual(dialog._built, {0, dialog._row("Ranking")})
+        self.assertEqual(built(), ["General", "Ranking"])
         dialog.ranking.rank_projects.setChecked(not settings.rank_code_projects)
         edited = dialog.read_settings()
         self.assertEqual(
@@ -437,8 +522,8 @@ class SettingsFlowTest(LauncherTest):
         self.assertIn("*.lazy-page", dialog.read_settings().excluded_patterns)
         dialog.show_page("Exclusions")
         self.assertIn("*.lazy-page", dialog.exclusions.patterns.toPlainText())
-        dialog.build_all_pages()
-        self.assertEqual(len(dialog._built), dialog.nav.count())
+        dialog.navigation.build_all_pages()
+        self.assertEqual(len(built()), dialog.navigation.list.count())
 
     def test_settings_is_a_window_of_its_own_that_keeps_outside_exclusions(self):
         c = self.controller

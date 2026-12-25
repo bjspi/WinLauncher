@@ -241,6 +241,10 @@ def _options_problem(options: object) -> str | None:
             return f"the option {option.key} multiline must be True or False."
         if option.multiline and not isinstance(option.default, str):
             return f"the option {option.key} multiline needs a text default."
+        if not isinstance(option.search_words, tuple) or not all(
+            isinstance(word, str) for word in option.search_words
+        ):
+            return f"the search_words of option {option.key} must be a tuple of words."
     return None
 
 

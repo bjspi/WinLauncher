@@ -302,7 +302,7 @@ class MenuCommandUiTest(unittest.TestCase):
         editor = dialog.menu_commands
         self.assertEqual(editor.show_for.currentText(), "Folders")
         editor.title.setText("Windows Terminal")
-        editor.add_command()
+        editor.add_entry()
         editor.title.setText(EDITOR.title)
         editor.command.setText(EDITOR.command)
         editor.show_for.setCurrentText("Folders and files")
@@ -313,17 +313,15 @@ class MenuCommandUiTest(unittest.TestCase):
         )
         dialog.deleteLater()
         dialog = SettingsDialog(original, website_icons=self.icons)
-        question = "winlauncher.ui.commands.ask"
-        with patch(question, return_value=False) as asked:
-            dialog.show_page("Commands")
-            dialog.menu_commands.remove_selected()
-        self.assertIn("Terminal", asked.call_args.args[1])
-        self.assertEqual(dialog.read_settings().menu_commands, (TERMINAL,))
-        with patch(question, return_value=True):
-            dialog.menu_commands.remove_selected()
+        dialog.show_page("Commands")
+        dialog.menu_commands.remove_selected()  # Asks nothing: it can be undone.
         self.assertEqual(dialog.read_settings().menu_commands, ())
         self.assertFalse(dialog.menu_commands.remove.isEnabled())
-        dialog.menu_commands.add_command()
+        dialog.menu_commands.undo.click()
+        self.assertEqual(dialog.read_settings().menu_commands, (TERMINAL,))
+        dialog.menu_commands.remove_selected()
+        dialog.menu_commands.add_entry()
+        dialog.menu_commands.title.setText("Half")
         self.assertTrue(dialog.menu_commands.list.item(0).icon().isNull())  # Not valid yet.
         with patch("winlauncher.ui.settings_edits.message") as warning:
             dialog.save()

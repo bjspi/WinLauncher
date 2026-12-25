@@ -21,11 +21,12 @@ from winlauncher.catalog.model import ItemKind
 from winlauncher.releases import Release
 from winlauncher.ui.dialogs import bring_to_front, run_modal
 from winlauncher.ui.exclude_dialog import ExcludeFolderDialog, FolderChoice, PatternDialog
+from winlauncher.ui.file_pickers import pick_path
+from winlauncher.ui.info_dialog import InfoDialog
 from winlauncher.ui.messages import MessageDialog, message
 from winlauncher.ui.plugins import ask_text
 from winlauncher.ui.settings import SettingsDialog
 from winlauncher.ui.tasks import TaskCategory
-from winlauncher.ui.widgets import InfoDialog, pick_path
 
 
 class DialogFlowTest(LauncherTest):
@@ -120,6 +121,7 @@ class DialogFlowTest(LauncherTest):
             patch.object(self.controller.settings_file, "save", side_effect=OSError("denied")),
             patch.object(MessageDialog, "exec", run),
         ):
+            settings.general.limit.setValue(41)
             self.assertFalse(settings.save())
         self.assertTrue(settings.isVisible())
         self.window.present()
@@ -167,6 +169,7 @@ class DialogFlowTest(LauncherTest):
             patch.object(MessageDialog, "exec", run),
             self.assertLogs("winlauncher.ui.controller", "ERROR"),
         ):
+            settings.general.limit.setValue(41)
             self.assertTrue(settings.save())
         self.assertTrue(settings.isVisible())
 

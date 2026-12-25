@@ -124,7 +124,7 @@ class LauncherController(QObject):
         self.tasks = BackgroundTasks(self)
         self.tray = TrayMenu(self, autostart_available=os.name == "nt")
         self.tray.centered.setChecked(self.placement.centered)
-        self.status = StatusBoard(self.window.set_activity, self.tray.icon)
+        self.status = StatusBoard(self.window.messages.set_activity, self.tray.icon)
         timings.mark("window")
 
     def _create_services(self) -> None:

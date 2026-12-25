@@ -84,9 +84,6 @@ class StartupShortcut:
         elif state == ShortcutState.OWNED:
             self.path.unlink()
 
-    def launch_arguments(self) -> str:
-        return subprocess.list2cmdline(self._launch_command()[1:])
-
     def _launch_command(self) -> list[str]:
         return application_command(["--background", "--data-dir", str(self.data_dir)])
 

@@ -118,7 +118,7 @@ SETTINGS_HEIGHT = 700  # Shows the General page without scrolling.
 
 def save_launcher(name: str) -> None:
     window = LauncherWindow(website_icons)
-    window.set_catalog_count(48213)
+    window.messages.catalog_count = 48213
     window.present(text="road")
     window.set_results(hits(ROAD_RESULTS), 4, query=parse_query("road"))
     settle(window)
@@ -141,7 +141,7 @@ website_icons = WebsiteIcons()
 save_launcher("launcher.png")
 
 explorer = LauncherWindow(website_icons)
-explorer.set_catalog_count(48213)
+explorer.messages.catalog_count = 48213
 explorer.present(text="bud", scope=Path(r"D:\Work\Projects"), near=(200, 200, 1200, 900))
 query = replace(parse_query("bud", scope=Path(r"D:\Work\Projects")), explorer=True)
 explorer.set_results(
@@ -205,7 +205,7 @@ save(explorer, "explorer-tools.png")
 explorer.hide()
 
 launcher = LauncherWindow(website_icons)
-launcher.set_catalog_count(48213)
+launcher.messages.catalog_count = 48213
 launcher.present(text="invoice ext:pdf date:year !draft")
 launcher.set_results(
     hits(
@@ -230,7 +230,9 @@ for page, name, height in (
     ("Shortcuts", "settings-shortcuts", 1310),
 ):
     dialog.resize(dialog.width(), height)
-    dialog.nav.setCurrentItem(dialog.nav.findItems(page, Qt.MatchFlag.MatchExactly)[0])
+    dialog.navigation.list.setCurrentItem(
+        dialog.navigation.list.findItems(page, Qt.MatchFlag.MatchExactly)[0]
+    )
     settle(dialog)
     save(dialog, f"{name}.png")
 dialog.hide()

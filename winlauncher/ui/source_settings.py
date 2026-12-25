@@ -30,6 +30,8 @@ from winlauncher.plugins.packages import install_command
 from winlauncher.plugins.sources import InstallState, Offer, Source, SourceKind, source_kind
 from winlauncher.releases import installation
 from winlauncher.settings import Settings
+from winlauncher.ui.file_pickers import pick_path
+from winlauncher.ui.line_icons import line_icon
 from winlauncher.ui.messages import (
     ERROR,
     PRIMARY,
@@ -48,7 +50,7 @@ from winlauncher.ui.plugin_sources import (
 )
 from winlauncher.ui.settings_widgets import split_lines
 from winlauncher.ui.theme import colors
-from winlauncher.ui.widgets import Card, EntryTiles, Spinner, line_icon, pick_path
+from winlauncher.ui.widgets import Card, EntryTiles, Spinner
 
 SOURCE_EDITOR_HEIGHT = 72
 RESTART_NOW = "Restart now"
@@ -123,6 +125,7 @@ class SourceSection(QObject):
             "from a folder on this computer; it turns on at the next start. Set it up on its "
             "page, listed below Plugins at the left.",
             self.list,
+            search_words=("store", "marketplace", "installieren", "verfügbar"),
         )
         actions = _row(self.main_button, self.uninstall_button)
         card.add_block("", "", _stacked(self.details, actions))
@@ -154,6 +157,7 @@ class SourceSection(QObject):
                 _row(add_folder, self.check_button, self.spinner, self.check_result),
                 self.status,
             ),
+            search_words=("repository", "github", "Quellen", "Verzeichnis"),
         )
         return card
 

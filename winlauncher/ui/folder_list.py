@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import NamedTuple
 
 from PySide6.QtCore import QMimeData, Qt, Signal
 from PySide6.QtWidgets import (
@@ -19,16 +18,26 @@ from PySide6.QtWidgets import (
 
 from winlauncher.catalog.model import CatalogSource, FolderDepth, path_key
 from winlauncher.catalog.store import CatalogStore
-from winlauncher.ui.widgets import FlowLayout, pick_path
+from winlauncher.ui.file_pickers import pick_path
+from winlauncher.ui.undo_remove import UndoRemove
+from winlauncher.ui.widgets import FlowLayout
 
 PATH_LIST_HEIGHT = 132
 DEPTH_CHOICES = 10  # Levels offered for a search folder; the file allows more.
 DEPTH_ROLE = Qt.ItemDataRole.UserRole + 1  # A search folder row's depth, None for all.
+DETAIL_SEPARATOR = "   ·   "  # Between a row's path and what else it says.
 
 
-class RemovedRow(NamedTuple):
-    row: int
-    item: QListWidgetItem  # It keeps the folder's path and depth.
+def labelled(text: str, control: QWidget) -> QWidget:
+    """`control` behind its name; they stay together when the buttons beside them wrap."""
+    label = QLabel(text)
+    label.setObjectName("unit")
+    pair = QWidget()
+    layout = QHBoxLayout(pair)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.addWidget(label)
+    layout.addWidget(control)
+    return pair
 
 
 def dropped_folders(mime: QMimeData) -> list[Path]:
@@ -96,13 +105,11 @@ class PathList(QWidget):
         self.buttons = FlowLayout()  # Wraps in a narrow window instead of cutting labels.
         add = QPushButton("Add folder…")
         self.remove = QPushButton("Remove selected")
-        self.undo = QPushButton("Undo remove")
+        self.undo = UndoRemove(self.list)
         add.clicked.connect(self.add_folder)
         self.remove.clicked.connect(self.remove_selected)
-        self.undo.clicked.connect(self.undo_remove)
         for button in (add, self.remove, self.undo):
             self.buttons.addWidget(button)
-        self._removals: list[list[RemovedRow]] = []  # The latest last.
         self.list.itemSelectionChanged.connect(self._update_buttons)
         self._update_buttons()
         layout.addLayout(self.buttons)
@@ -110,10 +117,15 @@ class PathList(QWidget):
             self._add_row(path)
 
     def _add_row(self, path: str) -> QListWidgetItem:
+        item = self._new_row(path)
+        self.list.addItem(item)
+        return item
+
+    def _new_row(self, path: str) -> QListWidgetItem:
+        """The complete row: Settings reads the list as soon as a row is added."""
         item = QListWidgetItem(path)
         item.setData(Qt.ItemDataRole.UserRole, path)
         item.setToolTip(path)
-        self.list.addItem(item)
         return item
 
     def add_folder(self) -> None:
@@ -126,28 +138,20 @@ class PathList(QWidget):
             if path_key(folder) not in known:
                 known.add(path_key(folder))
                 self._add_row(str(folder))
-                self._removals.clear()  # Undoing could now list a folder twice.
+                self.undo.forget()  # Undoing could now list a folder twice.
         self._update_buttons()
 
     def remove_selected(self) -> None:
-        rows = sorted(self.list.row(item) for item in self.list.selectedItems())
-        if not rows:
-            return
-        removed = [RemovedRow(row, self.list.takeItem(row)) for row in reversed(rows)]
-        self._removals.append(removed[::-1])
-        self._update_buttons()
-
-    def undo_remove(self) -> None:
-        """Put the folders removed last back in their places, selected."""
-        self.list.clearSelection()
-        for row, item in self._removals.pop():
-            self.list.insertItem(row, item)
-            item.setSelected(True)
-        self._update_buttons()
+        if selected := self.list.selectedItems():
+            self.undo.take([self.list.row(item) for item in selected])
+            self._update_buttons()
 
     def _update_buttons(self) -> None:
         self.remove.setEnabled(bool(self.list.selectedItems()))
-        self.undo.setVisible(bool(self._removals))
+
+    def _show_details(self, item: QListWidgetItem, *details: str) -> None:
+        """Say in the row what else is set for its folder."""
+        item.setText(DETAIL_SEPARATOR.join((item.data(Qt.ItemDataRole.UserRole), *details)))
 
     def paths(self) -> tuple[str, ...]:
         return tuple(item.data(Qt.ItemDataRole.UserRole) for item in self._items())
@@ -182,14 +186,7 @@ class SearchFolderList(PathList):
         self.depth.addItem("All levels", None)
         for levels in range(1, DEPTH_CHOICES + 1):
             self.depth.addItem(_levels_text(levels), levels)
-        label = QLabel("Depth")
-        label.setObjectName("unit")
-        depth = QWidget()  # The label stays with its list when the buttons wrap.
-        depth_layout = QHBoxLayout(depth)
-        depth_layout.setContentsMargins(0, 0, 0, 0)
-        depth_layout.addWidget(label)
-        depth_layout.addWidget(self.depth)
-        self.buttons.addWidget(depth)
+        self.buttons.addWidget(labelled("Depth", self.depth))
         self.depth.activated.connect(self._depth_chosen)
         self.list.itemSelectionChanged.connect(self._show_selected_depth)
         self.effect = QLabel()  # What the selected folder's depth leaves out.
@@ -207,8 +204,8 @@ class SearchFolderList(PathList):
                 limited.append(FolderDepth(item.data(Qt.ItemDataRole.UserRole), levels))
         return tuple(limited)
 
-    def _add_row(self, path: str) -> QListWidgetItem:
-        item = super()._add_row(path)
+    def _new_row(self, path: str) -> QListWidgetItem:
+        item = super()._new_row(path)
         self._set_depth(item, self._depths.get(path_key(path)))
         return item
 
@@ -222,12 +219,12 @@ class SearchFolderList(PathList):
     def _set_depth(self, item: QListWidgetItem, levels: int | None) -> None:
         path = item.data(Qt.ItemDataRole.UserRole)
         item.setData(DEPTH_ROLE, levels)
-        parts = [path]
+        details = []
         if levels is not None:
-            parts.append(_levels_text(levels))
+            details.append(_levels_text(levels))
         if (count := self._listed(path)) is not None:
-            parts.append(f"{count:,} entries")
-        item.setText("   ·   ".join(parts))
+            details.append(f"{count:,} entries")
+        self._show_details(item, *details)
 
     def _listed(self, path: str) -> int | None:
         """Entries the catalog lists for the folder now; None without the catalog."""

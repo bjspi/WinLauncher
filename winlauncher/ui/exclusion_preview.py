@@ -25,10 +25,11 @@ from winlauncher.catalog.exclusion_preview import (
 )
 from winlauncher.catalog.model import ItemKind, path_key
 from winlauncher.catalog.store import CatalogStore
+from winlauncher.ui.info_dialog import InfoDialog
+from winlauncher.ui.line_icons import line_icon
 from winlauncher.ui.messages import INFO, badge
 from winlauncher.ui.tasks import BackgroundTasks, TaskCategory
 from winlauncher.ui.theme import colors
-from winlauncher.ui.widgets import InfoDialog, line_icon
 
 PREVIEW_WIDTH = 820
 TREE_HEIGHT = 350

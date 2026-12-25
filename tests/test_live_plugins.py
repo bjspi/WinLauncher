@@ -128,7 +128,7 @@ class LiveSearchUiTest(LauncherTest):
 
         self.window.query.setText("lv anna")
         self.assertEqual(self.controller.search.debounce.interval(), LIVE_DEBOUNCE_MS)
-        self.assertEqual(self.window.empty.text(), "Searching Live…")
+        self.assertEqual(self.window.messages.empty.text(), "Searching Live…")
         self.type("lv anna")
         self.assertTrue(self.controller.search.live_timeout.isActive())
         self.tasks.finish(self.live)
@@ -143,10 +143,10 @@ class LiveSearchUiTest(LauncherTest):
         self.plugin.found = PluginError("Sign in to Live first.")
         self.type("lv anna")
         self.tasks.finish(self.live)
-        self.assertIn("Sign in to Live first.", self.window.empty.text())
+        self.assertIn("Sign in to Live first.", self.window.messages.empty.text())
         self.type("lv bernd")
         self.controller.search.live_timeout.timeout.emit()
-        self.assertIn("Live did not answer within 2 s.", self.window.empty.text())
+        self.assertIn("Live did not answer within 2 s.", self.window.messages.empty.text())
         self.tasks.finish(self.live)  # Too late: it changes nothing.
         self.assertEqual(self.rows(), [])
 
@@ -160,7 +160,7 @@ class LiveSearchUiTest(LauncherTest):
         )
         self.addCleanup(dialog.deleteLater)
         card = dialog.plugin_pages.cards[0]
-        titles = [title for title, _, _ in card.rows]
+        titles = [row.title for row in card.rows]
         self.assertNotIn("In every search", titles)
         self.assertNotIn("Refresh every", titles)
         self.assertFalse(card.refresh_button.isVisibleTo(card))

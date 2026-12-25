@@ -16,9 +16,9 @@ from PySide6.QtWidgets import (
 )
 
 from winlauncher import __version__
+from winlauncher.ui.line_icons import line_icon
 from winlauncher.ui.menus import Menu
 from winlauncher.ui.theme import app_icon, colors, theme
-from winlauncher.ui.widgets import line_icon
 
 HEADER_ICON_SIZE = 30
 SEARCH_SHORTCUT = "Ctrl+Alt+Space"

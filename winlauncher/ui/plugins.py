@@ -35,9 +35,10 @@ from winlauncher.plugins.registry import Discovery, discover_plugins
 from winlauncher.plugins.search import PluginHit
 from winlauncher.settings import Settings
 from winlauncher.ui.dialogs import run_modal
+from winlauncher.ui.info_dialog import InfoDialog
+from winlauncher.ui.line_icons import line_icon
 from winlauncher.ui.plugin_dialogs import choose_items, fill_form
 from winlauncher.ui.tasks import BackgroundTasks, TaskCategory
-from winlauncher.ui.widgets import InfoDialog, line_icon
 
 FIRST_REFRESH_DELAY_MS = 4000  # After startup, once the first scan had its head start.
 INTERNET_CHECK_INTERVAL_MS = 15_000

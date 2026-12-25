@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QWidget
 
 from winlauncher.plugins.api import OptionValue, PluginOption
-from winlauncher.ui.widgets import NumberField, ToggleSwitch, sized_number
+from winlauncher.ui.widgets import ToggleSwitch, number_field
 
 TEXT_OPTION_WIDTH = 220
 TEXT_OPTION_HEIGHT = 96  # About five lines for a multiline option.
@@ -30,12 +30,10 @@ class OptionEditor:
 def option_editor(option: PluginOption, value: OptionValue) -> OptionEditor:
     """The control `option`'s type calls for, showing `value`."""
     if isinstance(value, bool):
-        switch = ToggleSwitch(option.label)
-        switch.setChecked(value)
+        switch = ToggleSwitch(option.label, checked=value)
         return OptionEditor(switch, switch.isChecked)
     if isinstance(value, int):
-        field = sized_number(NumberField(option.bounds or UNBOUNDED, value))
-        field.setAccessibleName(option.label)
+        field = number_field(option.label, option.bounds or UNBOUNDED, value)
         return OptionEditor(field, field.value)
     if option.multiline:
         box = QPlainTextEdit(str(value))

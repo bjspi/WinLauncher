@@ -247,6 +247,7 @@ sections on each feature show the usual guard.
 | `action_icons` | 0.22.2 | `PluginAction.icon` |
 | `live_search` | 0.23.6 | `Plugin.live_search`, `Plugin.search`, `SearchRequest` |
 | `command_states` | 0.23.6 | `PluginCommand.shown` |
+| `search_words` | 0.28.1 | `PluginOption.search_words` |
 
 What an older WinLauncher does not know fails gracefully: an import of a missing
 name lists the plugin as a problem at start, and an exception in `actions` loses
@@ -685,6 +686,19 @@ The value in `context.options["folders"]` is still a string, including its line
 breaks. WinLauncher does not split entries or convert existing semicolon-separated
 values; the plugin decides which separators to accept. The default is `False`,
 and `multiline=True` requires a string default.
+
+### Search words
+
+Settings can be searched. An option is found by its label, its description and the
+plugin's name; `search_words` adds other words people look for it by, also in other
+languages. They are never shown and match from their start, so `ord` finds this one:
+
+```python
+options = (PluginOption("root", "Directory", "", search_words=("folder", "Ordner")),)
+```
+
+`search_words` exists since WinLauncher 0.28.1 (feature `"search_words"`); an older one
+raises on the unknown argument, so pass it only after checking `FEATURES`.
 
 ### Keywords and routes
 

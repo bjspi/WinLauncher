@@ -52,7 +52,6 @@ class Colors:
     surface: str  # The launcher.
     field: str  # Inputs, lists, buttons and cards.
     menu: str
-    pane: str
     sidebar: str
     # Borders and lines.
     surface_border: str
@@ -120,7 +119,6 @@ LIGHT = Colors(
     surface="#f7f8fa",
     field="#ffffff",
     menu="#f9f9fb",
-    pane="#fbfbfc",
     sidebar="#eaedf2",
     surface_border="#d5dae1",
     field_border="#cfd5dd",
@@ -183,7 +181,6 @@ DARK = Colors(
     surface="#24272d",
     field="#2a2e35",
     menu="#2a2d33",
-    pane="#24272d",
     sidebar="#181a1e",
     surface_border="#3a3f47",
     field_border="#474d56",
@@ -278,7 +275,6 @@ QLabel#status { color: $status; font-size: 8pt; padding: 0; }
 QLabel#hint { color: $hint; font-size: 8pt; padding: 0; }
 QLabel#activity { color: $warning; font-size: 8pt; padding: 4px 22px 0 22px; }
 QLabel#muted { color: $subtle; font-size: 9pt; }
-QLabel#sectionTitle { font-size: 12pt; font-weight: 600; padding: 4px 0; }
 QLineEdit { background: $field; border: 1px solid $field_border; border-radius: 6px; padding: 5px 8px; selection-background-color: $text_selection; selection-color: $text; }
 QLineEdit:focus { border-color: $accent; }
 QPlainTextEdit, QListWidget { background: $field; border: 1px solid $field_border; border-radius: 6px; padding: 4px; selection-background-color: $chosen; selection-color: $text; }
@@ -304,10 +300,6 @@ QComboBox:focus { border-color: $accent; }
 QComboBox::drop-down { border: 0; width: 22px; }
 QComboBox::down-arrow { image: url($combo_arrow); width: 12px; height: 12px; }
 QComboBox QAbstractItemView { background: $menu; border: 1px solid $menu_border; selection-background-color: $menu_selected; selection-color: $text; outline: none; }
-QTabWidget::pane { border: 1px solid $surface_border; border-radius: 6px; background: $pane; padding: 8px; }
-QTabBar::tab { background: transparent; padding: 8px 14px; color: $muted; border-bottom: 2px solid transparent; }
-QTabBar::tab:selected { color: $text; border-bottom-color: $accent; }
-QTabBar::tab:focus { color: $accent; }
 QMenu { background: $menu; border: 1px solid $menu_border; padding: 4px; font-size: 9pt; }
 QMenu::item { padding: 7px 28px 7px 34px; border-radius: 4px; }
 QMenu::item:selected { background: $menu_selected; color: $text; }
@@ -347,6 +339,7 @@ QListWidget#itemList::item:hover { background: $button_hover; }
 QListWidget#itemList::item:selected { background: $chosen; color: $text; }
 QLabel#rowTitle { font-weight: 600; color: $text; }
 QLabel#rowDescription { color: $subtle; font-size: 9pt; }
+QLabel#fieldNote { color: $invalid; font-size: 9pt; }
 QFrame#footer { background: $field; border: 0; border-top: 1px solid $card_border; }
 QLabel#savedMessage { color: $secondary; }
 QLabel#savedMessage[state="saved"] { color: $success; font-weight: 600; }

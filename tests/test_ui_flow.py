@@ -292,15 +292,15 @@ class SearchFlowTest(LauncherTest):
             availability.return_value.module = object()
             self.controller.search.run()
             self.tasks.finish(TaskCategory.SEARCH)
-        self.assertEqual(self.window.content_search, 'contains:"tax notice"')
-        self.assertIn("Search inside files", self.window.empty.text())
+        self.assertEqual(self.window.messages.content_search, 'contains:"tax notice"')
+        self.assertIn("Search inside files", self.window.messages.empty.text())
         QTest.keyClick(self.window.query, Qt.Key.Key_Return)
         self.assertEqual(self.window.query.text(), 'contains:"tax notice"')
         # Query syntax is never rewritten into a content search.
         self.window.query.setText("ext:pdf tax")
         self.controller.search.run()
         self.tasks.finish(TaskCategory.SEARCH)
-        self.assertIsNone(self.window.content_search)
+        self.assertIsNone(self.window.messages.content_search)
 
     def test_deleted_files_are_dimmed_and_refresh_their_folder_instead_of_opening(self):
         gone = SearchHit(CatalogItem(self.root / "gone.txt", ItemKind.FILE), 100, "Fixture")
@@ -322,7 +322,7 @@ class SearchFlowTest(LauncherTest):
             self.controller.results.open_item(gone, "x")
         refresh.assert_called_once_with(self.root)
         self.launch.assert_not_called()
-        self.assertIn("no longer exists", self.window.status.text())
+        self.assertIn("no longer exists", self.window.messages.status.text())
 
     def test_filtered_results_show_cached_size_and_modification_date(self):
         modified = datetime(2026, 2, 15, 12, 34).timestamp()
@@ -562,6 +562,17 @@ class SearchFlowTest(LauncherTest):
         self.window.clear_scope.click()
         self.assertIsNone(self.window.scope)
 
+    def test_the_filter_buttons_stay_in_place_without_results(self):
+        self.show_file_result()
+        self.app.processEvents()
+        buttons = self.window.filters.buttons.values()
+        places = [button.x() for button in buttons]
+        for text in ("no such file", ""):
+            self.window.replace_query(text)
+            self.window.set_results([], 1)
+            self.app.processEvents()
+            self.assertEqual([button.x() for button in buttons], places)
+
     def test_footer_type_buttons_shortcuts_and_typed_filters_agree(self):
         window, search = self.window, self.controller.search
         window.query.setText('report type:app contains:"API key"')
@@ -690,19 +701,19 @@ class SearchFlowTest(LauncherTest):
         self.window.query.setText("type:unknown")
         self.controller.search.run()
         self.assertEqual(self.tasks.count(TaskCategory.SEARCH), before)
-        self.assertIn("type:", self.window.empty.text())
-        self.assertFalse(self.window.empty.isHidden())
+        self.assertIn("type:", self.window.messages.empty.text())
+        self.assertFalse(self.window.messages.empty.isHidden())
         self.assertTrue(self.window.results.isHidden())
 
     def test_empty_query_is_a_bare_bar_and_unmatched_query_says_so(self):
         self.window.query.setText("")
         self.window.set_results([], 1)
-        self.assertTrue(self.window.empty.isHidden())
+        self.assertTrue(self.window.messages.empty.isHidden())
         self.assertTrue(self.window.results.isHidden())
         self.window.query.setText("zzzz-no-such-item")
         self.window.set_results([], 1)
-        self.assertFalse(self.window.empty.isHidden())
-        self.assertIn("No matches", self.window.empty.text())
+        self.assertFalse(self.window.messages.empty.isHidden())
+        self.assertIn("No matches", self.window.messages.empty.text())
 
     def test_start_list_is_prefetched_while_hidden_and_shown_at_once(self):
         recent = SearchHit(CatalogItem(self.root / "recent.txt", ItemKind.FILE), 100, "Recent")
@@ -768,7 +779,7 @@ class SearchFlowTest(LauncherTest):
         self.indexing.request_full()
         self.indexing.progress.emit(500)
         self.tasks.finish(TaskCategory.INDEX)
-        for text in (self.window.activity.text(), c.tray.icon.toolTip()):
+        for text in (self.window.messages.activity.text(), c.tray.icon.toolTip()):
             self.assertIn("Keyboard unavailable", text)
             self.assertIn("Folder watch unavailable", text)
 
@@ -884,7 +895,7 @@ class SearchFlowTest(LauncherTest):
 
     def test_the_result_count_has_a_singular(self):
         self.show_file_result()
-        self.assertTrue(self.window.status.text().startswith("1 result  ·"))
+        self.assertTrue(self.window.messages.status.text().startswith("1 result  ·"))
 
     def test_explorer_bar_finds_the_screen_of_maximized_and_snapped_windows(self):
         area = self.app.primaryScreen().geometry()

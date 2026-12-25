@@ -178,11 +178,11 @@ class SearchSession(QObject):
         live = self._live_plugin()
         if live is not None:
             if self._shows_other_query():  # Older results would pass for its answer.
-                self.window.show_live_searching(live.label)
+                self.window.messages.show_live_searching(live.label)
             self.debounce.start(LIVE_DEBOUNCE_MS)
             return
         if self._shows_other_query():
-            self.window.show_searching()
+            self.window.messages.show_searching()
         self.debounce.start(DEBOUNCE_MS)
 
     def _live_plugin(self) -> Plugin | None:
@@ -201,13 +201,13 @@ class SearchSession(QObject):
         self.refresh_pending = False
         if self._waiting_for_keyword():
             self.displayed_query = None
-            self.window.show_loading_plugins()
+            self.window.messages.show_loading_plugins()
             return
         try:
             query = self.current_query()
         except ValueError as exc:
             self.pending = None
-            self.window.show_query_error(str(exc))
+            self.window.messages.show(str(exc))
             return
         cancel = self.running = threading.Event()
         self.tasks.submit(
@@ -232,7 +232,7 @@ class SearchSession(QObject):
         self.displayed_query = None
         self.pending = None
         seconds = live.search_timeout_ms / 1000
-        self.window.show_search_error(f"{live.label} did not answer within {seconds:g} s.")
+        self.window.messages.show_search_error(f"{live.label} did not answer within {seconds:g} s.")
 
     def refresh(self, *, settings_changed: bool = False) -> None:
         """The catalog or personal signals changed; hidden windows search on next show.
@@ -474,7 +474,7 @@ class SearchSession(QObject):
         if result.problem:
             self.displayed_query = query
             self.pending = None
-            self.window.show_search_error(result.problem)
+            self.window.messages.show_search_error(result.problem)
             return
         if self.start_list is not None and query == self.start_list.query:
             self.start_list = StartList(query, result)
@@ -517,7 +517,7 @@ class SearchSession(QObject):
         self.live_timeout.stop()
         self.displayed_query = None
         self.pending = None
-        self.window.show_search_error(message)
+        self.window.messages.show_search_error(message)
 
 
 def _file_query(query: LauncherQuery) -> SearchQuery | None:

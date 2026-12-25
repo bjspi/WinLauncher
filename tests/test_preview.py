@@ -36,6 +36,7 @@ from winlauncher.plugins.search import PluginHit
 from winlauncher.search.ranking import SearchHit
 from winlauncher.ui import preview
 from winlauncher.ui.bar_placement import BarPlacement
+from winlauncher.ui.bar_preview import PREVIEW_OFF
 from winlauncher.ui.icons import ResultIcons
 from winlauncher.ui.preview import (
     PANE_WIDTH,
@@ -312,6 +313,9 @@ class PreviewPaneFlowTest(unittest.TestCase):
         self.window.preview.toggle()  # Alt+P
         self.assertFalse(self.window.preview.open)
         self.assertEqual(self.window.width(), width)
+        self.assertEqual(
+            self.window.messages.status.text(), PREVIEW_OFF
+        )  # Says where to turn it on.
 
     def test_the_preview_follows_the_selection_and_opens_as_it_was_left(self) -> None:
         self.window.preview.set_enabled(True)

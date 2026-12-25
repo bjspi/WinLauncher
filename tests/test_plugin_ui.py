@@ -62,7 +62,7 @@ class PluginStartupTest(LauncherTest):
         self.controller.search.run()
         self.window.query.setText("@fk bernd")
         self.controller.search.run()
-        self.assertEqual(self.window.empty.text(), "Loading plugins…")
+        self.assertEqual(self.window.messages.empty.text(), "Loading plugins…")
         self.controller.search.request_open(None)
         with patch("winlauncher.plugins.host.prepare_forms") as prepare:
             self.tasks.finish(TaskCategory.PLUGIN)
@@ -89,12 +89,12 @@ class PluginStartupTest(LauncherTest):
         self.controller.edit_settings("Fake")
         dialog = self.controller.settings_dialog
         dialog.show_page("Ranking")
-        page = dialog.pages.currentWidget()
-        dialog.search.field.setText("Shortcuts")
+        page = dialog.navigation.pages.currentWidget()
+        dialog.navigation.search.field.setText("Shortcuts")
         self.tasks.finish(TaskCategory.PLUGIN)
         self.assertEqual(dialog.current_page(), "Ranking")
-        self.assertIs(dialog.pages.currentWidget(), page)
-        dialog.search._open_current()
+        self.assertIs(dialog.navigation.pages.currentWidget(), page)
+        dialog.navigation.search._open_current()
         self.assertEqual(dialog.current_page(), "Shortcuts")
 
     def test_manual_refresh_during_discovery_runs_after_loading(self):
@@ -331,22 +331,28 @@ class PluginUiTest(LauncherTest):
         dialog.show()
         self.addCleanup(dialog.hide)
         self.app.processEvents()
-        self.assertEqual(dialog.pages.currentWidget().horizontalScrollBar().maximum(), 0)
+        self.assertEqual(dialog.navigation.pages.currentWidget().horizontalScrollBar().maximum(), 0)
 
     def test_a_plugin_setting_found_by_search_names_its_plugin(self):
-
         dialog = self.plugin_dialog()
         name = dialog.plugin_pages.cards[0].heading
-        dialog.search.field.setText(name)
+        dialog.navigation.search.field.setText(name)
         results = [
-            dialog.search.results.item(row).text() for row in range(dialog.search.results.count())
+            dialog.navigation.search.results.item(row).text()
+            for row in range(dialog.navigation.search.results.count())
         ]
         self.assertIn(f"{name}\nPlugins", results)  # The card's header.
         # Its rows, found by the plugin's name, name the plugin as their place.
         self.assertTrue(any(text.endswith(f"\nPlugins › {name}") for text in results))
 
-    def test_settings_page_edits_the_plugin(self):
+    def test_a_plugin_option_is_found_by_the_search_words_its_plugin_declares(self):
+        dialog = self.plugin_dialog()
+        search = dialog.navigation.search
+        search.field.setText("anzahl")
+        results = [search.results.item(row).text() for row in range(search.results.count())]
+        self.assertIn(f"Count\nPlugins › {self.plugin.label}", results)
 
+    def test_settings_page_edits_the_plugin(self):
         dialog = self.plugin_dialog()
         card = dialog.plugin_pages.cards[0]
         self.controller.plugin_refresh.refresh("fake")
@@ -407,7 +413,6 @@ class PluginUiTest(LauncherTest):
         self.assertEqual(shown(), ["Sign out", "Help", "Broken", "Refresh now", "Add copy"])
 
     def test_refresh_now_waits_while_the_plugin_must_be_set_up(self):
-
         self.plugin.items = SetupRequired("Sign in first.")
         self.controller.plugins.refresh("fake", self.controller.settings.plugins[0])
         dialog = self.plugin_dialog()
@@ -445,33 +450,39 @@ class PluginUiTest(LauncherTest):
         self.assertEqual(dialog.read_settings().plugins[0].options["folders"], "")
 
     def test_each_plugin_has_a_page_listed_below_plugins_while_it_is_chosen(self):
-        from winlauncher.ui.settings import PLUGINS
+        from winlauncher.ui.settings_navigation import PLUGINS
 
         dialog = self.plugin_dialog()
-        titles = [dialog.nav.item(row).text() for row in range(dialog.nav.count())]
+        titles = [
+            dialog.navigation.list.item(row).text() for row in range(dialog.navigation.list.count())
+        ]
         self.assertNotIn("Plugin settings", titles)  # Its settings are on Plugins.
         parent = titles.index(PLUGINS)
         row = parent + 1
         self.assertEqual(titles[row], self.plugin.label)
-        self.assertTrue(dialog.nav.item(row).isHidden())  # Only below Plugins.
-        dialog.nav.setCurrentRow(parent)
-        self.assertFalse(dialog.nav.item(row).isHidden())
-        dialog.nav.setCurrentRow(row)
+        self.assertTrue(dialog.navigation.list.item(row).isHidden())  # Only below Plugins.
+        dialog.navigation.list.setCurrentRow(parent)
+        self.assertFalse(dialog.navigation.list.item(row).isHidden())
+        dialog.navigation.list.setCurrentRow(row)
         card = dialog.plugin_pages.cards[0]
-        self.assertTrue(card.isVisibleTo(dialog.pages.currentWidget()))
+        self.assertTrue(card.isVisibleTo(dialog.navigation.pages.currentWidget()))
         self.assertNotIn(card, dialog.plugin_pages.sections)
-        dialog.nav.setCurrentRow(0)
-        self.assertTrue(dialog.nav.item(row).isHidden())
+        dialog.navigation.list.setCurrentRow(0)
+        self.assertTrue(dialog.navigation.list.item(row).isHidden())
         dialog.show_page(self.plugin.label)  # Opened from search, it lists them again.
-        self.assertFalse(dialog.nav.item(row).isHidden())
+        self.assertFalse(dialog.navigation.list.item(row).isHidden())
         # A click below them selects its own row, though the plugin rows fold away.
         dialog.show()
         self.addCleanup(dialog.hide)
         ranking = titles.index("Ranking")
-        center = dialog.nav.visualItemRect(dialog.nav.item(ranking)).center()
-        QTest.mouseClick(dialog.nav.viewport(), Qt.MouseButton.LeftButton, pos=center)
-        self.assertEqual([item.text() for item in dialog.nav.selectedItems()], ["Ranking"])
-        self.assertTrue(dialog.nav.item(row).isHidden())
+        center = dialog.navigation.list.visualItemRect(
+            dialog.navigation.list.item(ranking)
+        ).center()
+        QTest.mouseClick(dialog.navigation.list.viewport(), Qt.MouseButton.LeftButton, pos=center)
+        self.assertEqual(
+            [item.text() for item in dialog.navigation.list.selectedItems()], ["Ranking"]
+        )
+        self.assertTrue(dialog.navigation.list.item(row).isHidden())
         self.assertTrue(dialog._plugin_on(self.plugin.id))
         card.enabled.setChecked(False)  # Its entry fades until it is turned on again.
         self.assertFalse(dialog._plugin_on(self.plugin.id))

@@ -24,10 +24,11 @@ from winlauncher.catalog.model import is_within
 from winlauncher.catalog.store import CatalogStore
 from winlauncher.ui.dialogs import run_modal
 from winlauncher.ui.exclusion_preview import RulePreviewDialog
+from winlauncher.ui.info_dialog import InfoDialog
+from winlauncher.ui.line_icons import line_icon
 from winlauncher.ui.messages import Kind, badge
 from winlauncher.ui.tasks import BackgroundTasks
 from winlauncher.ui.theme import colors
-from winlauncher.ui.widgets import InfoDialog, line_icon
 
 EXCLUDE = Kind("eye-off", lambda: colors().accent)
 PICKER_WIDTH = 580

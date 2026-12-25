@@ -104,7 +104,7 @@ class ResultActions(QObject):
             return
         if self.window.shows_missing(hit):
             # Opening would fail; refreshing the folder drops the entry from the catalog.
-            self.window.report_missing(hit.item.name)
+            self.window.messages.report_missing(hit.item.name)
             self.indexing.request_folder(hit.item.path.parent)
             return
         dialog, explorer = self._dialog_target(), self._explorer_target()

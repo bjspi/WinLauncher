@@ -13,12 +13,13 @@ from winlauncher.catalog.model import ScanReport
 from winlauncher.search.native_engine import warm_search_index
 from winlauncher.ui.dialogs import run_modal
 from winlauncher.ui.indexing import IndexJob, IndexJobKind, IndexScheduler
+from winlauncher.ui.info_dialog import InfoDialog
+from winlauncher.ui.line_icons import line_icon
 from winlauncher.ui.search_session import SearchSession
 from winlauncher.ui.status import StatusBoard
 from winlauncher.ui.tasks import TaskCategory
 from winlauncher.ui.theme import colors
 from winlauncher.ui.tray import TrayMenu
-from winlauncher.ui.widgets import InfoDialog, line_icon
 from winlauncher.ui.window import LauncherWindow
 
 logger = logging.getLogger(__name__)
@@ -89,7 +90,7 @@ class IndexStatus(QObject):
     def _update_catalog_count(self) -> None:
         self.status.set_catalog_count(self.indexing.catalog_count)
         self.tray.set_catalog_count(self.indexing.catalog_count)
-        self.window.set_catalog_count(self.indexing.catalog_count)
+        self.window.messages.catalog_count = self.indexing.catalog_count
 
     def show_dialog(self) -> None:
         report = self.indexing.last_report

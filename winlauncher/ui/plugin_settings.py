@@ -26,6 +26,7 @@ from winlauncher.plugins.config import REFRESH_RANGE_MINUTES, PluginConfig, Plug
 from winlauncher.plugins.folders import ManifestError, OfferedPlugin, read_manifest
 from winlauncher.plugins.registry import PluginSource
 from winlauncher.settings import BOOST_RANGE, PLUGIN_TIME_LIMIT_RANGE_MS, Settings
+from winlauncher.ui.line_icons import line_icon
 from winlauncher.ui.messages import (
     ERROR,
     INFO,
@@ -40,21 +41,20 @@ from winlauncher.ui.messages import (
 from winlauncher.ui.option_editors import option_editor
 from winlauncher.ui.plugin_sources import SourceWatcher
 from winlauncher.ui.plugins import PluginScheduler
-from winlauncher.ui.settings_widgets import note_label, split_commas, with_unit
+from winlauncher.ui.settings_widgets import FieldNote, note_label, split_commas, with_unit
 from winlauncher.ui.source_settings import SourceSection
 from winlauncher.ui.widgets import (
     ButtonRow,
     Card,
-    NumberField,
     Spinner,
     ToggleSwitch,
     breakable_path,
-    line_icon,
+    number_field,
     section_title,
-    sized_number,
 )
 
 KEYWORD_FIELD_WIDTH = 160  # Room for a few keywords, separated by commas.
+KEYWORD_SEARCH_WORDS = ("prefix", "trigger", "Schlüsselwort", "Kürzel")
 RESTART_NOW = "Restart now"
 
 
@@ -71,45 +71,60 @@ class PluginCard(Card):
         remove_copy: Callable[[], None],
     ):
         """`add_copy` adds another instance of the plugin; `remove_copy` removes this copy."""
-        super().__init__(plugin.label)
+        super().__init__()
         self.plugin, self.scheduler = plugin, scheduler
         self.edited_settings = edited_settings  # Raises ValueError for invalid edits.
         self.original = config
         self.copy = scheduler.host.copy(plugin.id)  # None unless it copies another plugin.
-        self.enabled = ToggleSwitch(f"Use the {plugin.label} plugin")
-        self.enabled.setChecked(config.enabled)
+        self.enabled = ToggleSwitch(f"Use the {plugin.label} plugin", checked=config.enabled)
         source = scheduler.host.source(plugin.id)
         self.add_header(plugin_icon(plugin, source), plugin.label, plugin.description, self.enabled)
-        version = QLabel(f"Version {source.version}" if source.version else "No version")
-        version.setObjectName("unit")
-        self.add_row("Installed from", _source_location(source), version)
+        self._add_origin(source)
+        self._add_keywords()
+        self._add_listing()
+        self.options: dict[str, Callable[[], object]] = {}
+        for option in plugin.options:
+            self._add_option(option, option.value(config.options.get(option.key)))
+        self._add_status(add_copy if self.copy is None else remove_copy)
+        self.enabled.toggled.connect(self._show_details)
+        self._show_details()
+        self.show_status()
+
+    def _add_origin(self, source: PluginSource) -> None:
+        """Where the plugin came from, and its copies."""
+        self.add_row(
+            "Installed from",
+            _source_location(source),
+            _version_label(source),
+            search_words=("location", "Herkunft", "Speicherort"),
+        )
         self.name: QLineEdit | None = None
         if self.copy is not None:
-            base = scheduler.host.plugin(self.copy.of)
+            base = self.scheduler.host.plugin(self.copy.of)
             self.name = QLineEdit(self.copy.label)
             self.name.setFixedWidth(KEYWORD_FIELD_WIDTH)
-            self.name.setAccessibleName(f"Name of the copy {plugin.label}")
+            self.name.setAccessibleName(f"Name of the copy {self.plugin.label}")
             self.add_row(
                 "Name",
                 f"A copy of {base.label if base else self.copy.of} with settings and items of "
                 "its own. Its name shows before each item; a new one from the next start.",
                 self.name,
+                search_words=("rename", "umbenennen"),
             )
-        self.pending_copies = QLabel()
-        self.pending_copies.setObjectName("rowDescription")
-        self.pending_copies.setWordWrap(True)
+        self.pending_copies = _status_label()
         self.pending_row = self.add_row("Copies", "", self.pending_copies)
-        for other in scheduler.host.shadowed(plugin.id):
-            skipped = QLabel(f"Version {other.version}" if other.version else "No version")
-            skipped.setObjectName("unit")
+        for other in self.scheduler.host.shadowed(self.plugin.id):
             self.add_row(
                 "Skipped copy",
                 f"{_source_location(other)} is not loaded: the copy above comes first. "
                 "Remove one of them to use the other.",
-                skipped,
+                _version_label(other),
             )
-        self.keywords = _keywords_field(config.keywords, f"{plugin.label} keywords")
-        example = config.keywords[0] if config.keywords else "kw"
+
+    def _add_keywords(self) -> None:
+        plugin, words = self.plugin, self.original.keywords
+        self.keywords = _keywords_field(words, f"{plugin.label} keywords")
+        example = words[0] if words else "kw"
         explanation = (
             f"Typed first, one has {plugin.label} search by itself, such as “{example} anna”, "
             "and lists only what it finds. Separate several with commas."
@@ -118,75 +133,94 @@ class PluginCard(Card):
             f"files are still searched. “@{example} anna” answers from {plugin.label} alone, "
             "and a keyword by itself lists the most recent items. Separate several with commas."
         )
-        self.add_row("Keywords", explanation, self.keywords)
+        self.keywords_note = FieldNote()
+        self.add_row(
+            "Keywords",
+            explanation,
+            self.keywords,
+            self.keywords_note,
+            search_words=KEYWORD_SEARCH_WORDS,
+        )
         self.route_keywords: dict[str, QLineEdit] = {}
         for route in plugin.routes:
-            words = config.routes.get(route.id, route.keywords)
-            field = _keywords_field(words, f"{route.label} keywords")
+            field = _keywords_field(
+                self.original.routes.get(route.id, route.keywords), f"{route.label} keywords"
+            )
             self.route_keywords[route.id] = field
-            description = route.description or f"Typed first, it searches only “{route.label}”."
-            self.add_row(f"Keywords for {route.label}", description, field)
-        self.in_search = ToggleSwitch(f"{plugin.label} items in every search")
-        self.in_search.setChecked(config.in_search)
-        self.refresh_minutes = sized_number(
-            NumberField(REFRESH_RANGE_MINUTES, config.refresh_minutes, "minutes")
+            self.add_row(
+                f"Keywords for {route.label}",
+                route.description or f"Typed first, it searches only “{route.label}”.",
+                field,
+                search_words=KEYWORD_SEARCH_WORDS,
+            )
+
+    def _add_listing(self) -> None:
+        """Where the plugin's items show, how often they are listed and how they rank."""
+        label, config = self.plugin.label, self.original
+        self.in_search = ToggleSwitch(f"{label} items in every search", checked=config.in_search)
+        self.refresh_minutes = number_field(
+            f"{label} refresh interval in minutes",
+            REFRESH_RANGE_MINUTES,
+            config.refresh_minutes,
+            "minutes",
         )
-        self.refresh_minutes.setAccessibleName(f"{plugin.label} refresh interval in minutes")
-        if plugin.lists():  # A plugin that only searches, behind its keyword, lists nothing.
+        if self.plugin.lists():  # One that only searches, behind its keyword, lists nothing.
             self.add_row(
                 "In every search",
                 "Matching items also appear among files and apps.",
                 self.in_search,
+                search_words=("global", "always", "immer", "jede Suche"),
             )
             self.add_row(
                 "Refresh every",
                 "Runs in the background; searches use the last list meanwhile.",
                 with_unit(self.refresh_minutes, "min"),
+                search_words=("interval", "update", "Intervall", "aktualisieren"),
             )
-        self.boost = sized_number(NumberField(BOOST_RANGE, config.boost))
-        self.boost.setAccessibleName(f"{plugin.label} ranking boost")
-        self.add_row("Boost", "Lifts (up to 100) or lowers its items against files.", self.boost)
-        self.options: dict[str, Callable[[], object]] = {}
-        for option in plugin.options:
-            self._add_option(option, option.value(config.options.get(option.key)))
-        self.status = QLabel()
-        self.status.setObjectName("rowDescription")
-        self.status.setWordWrap(True)
+        self.boost = number_field(f"{label} ranking boost", BOOST_RANGE, config.boost)
+        self.add_row(
+            "Boost",
+            "Lifts (up to 100) or lowers its items against files.",
+            self.boost,
+            search_words=("priority", "weight", "Rangfolge", "Priorität", "Gewichtung"),
+        )
+
+    def _add_status(self, change_copies: Callable[[], None]) -> None:
+        """The plugin's buttons, and below them what it is doing.
+
+        `change_copies` adds a copy of the plugin, or removes this one.
+        """
+        plugin = self.plugin
         # They wrap, so a plugin with many commands fits a narrow window. The plugin's
         # own come first, such as Sign in, then what WinLauncher adds.
         buttons = ButtonRow()
         self.commands: list[tuple[PluginCommand, QPushButton]] = []
-        for command in scheduler.host.commands(plugin.id):
-            button = QPushButton(command.label)
+        for command in self.scheduler.host.commands(plugin.id):
+            button = buttons.add(QPushButton(command.label))
             button.clicked.connect(partial(self._run, command))
-            buttons.add(button)
             self.commands.append((command, button))
         self.refresh_button = buttons.add(QPushButton("Refresh now"))
-        self.refresh_button.clicked.connect(lambda: scheduler.refresh(plugin.id))
+        self.refresh_button.clicked.connect(lambda: self.scheduler.refresh(plugin.id))
         self.refresh_button.setVisible(plugin.lists())
+        self.copy_button = buttons.add(
+            QPushButton("Add copy" if self.copy is None else "Remove copy")
+        )
         if self.copy is None:
-            self.copy_button = QPushButton("Add copy")
             self.copy_button.setToolTip(
                 f"Another {plugin.label} with its own keywords and settings, such as for a "
                 "second account or server."
             )
-            self.copy_button.clicked.connect(add_copy)
-        else:
-            self.copy_button = QPushButton("Remove copy")
-            self.copy_button.clicked.connect(remove_copy)
-        buttons.add(self.copy_button)
+        self.copy_button.clicked.connect(lambda: change_copies())
         self.add_block("Status", "", buttons)
         self.spinner = Spinner()  # Turns while the plugin lists its items.
         self.spinner.hide()
+        self.status = _status_label()
         status = QWidget()
         status_layout = QHBoxLayout(status)
         status_layout.setContentsMargins(0, 0, 0, 0)
         status_layout.addWidget(self.spinner, 0, Qt.AlignmentFlag.AlignTop)
         status_layout.addWidget(self.status, 1)
         self.add_block("", "", status)
-        self.enabled.toggled.connect(self._show_details)
-        self._show_details()
-        self.show_status()
 
     def _show_details(self) -> None:
         """A plugin that is off shows its header only."""
@@ -212,23 +246,27 @@ class PluginCard(Card):
     def _add_option(self, option: PluginOption, value: OptionValue) -> None:
         editor = option_editor(option, value)
         self.options[option.key] = editor.read
-        self.add_row(option.label, option.description, editor.control)
+        self.add_row(
+            option.label, option.description, editor.control, search_words=option.search_words
+        )
 
     def config(self) -> PluginConfig:
         options = dict(self.original.options)
         options.update({key: read() for key, read in self.options.items()})
-        return PluginConfig(
-            self.plugin.id,
-            enabled=self.enabled.isChecked(),
-            keywords=split_commas(self.keywords.text()),
-            routes={
-                route: split_commas(field.text()) for route, field in self.route_keywords.items()
-            },
-            in_search=self.in_search.isChecked(),
-            refresh_minutes=self.refresh_minutes.value(),
-            boost=self.boost.value(),
-            options=options,
-        )
+        with self.keywords_note.covers():  # The other fields take only valid values.
+            return PluginConfig(
+                self.plugin.id,
+                enabled=self.enabled.isChecked(),
+                keywords=split_commas(self.keywords.text()),
+                routes={
+                    route: split_commas(field.text())
+                    for route, field in self.route_keywords.items()
+                },
+                in_search=self.in_search.isChecked(),
+                refresh_minutes=self.refresh_minutes.value(),
+                boost=self.boost.value(),
+                options=options,
+            )
 
     def _show_commands(self) -> None:
         """Show each of the plugin's buttons that fits now, such as Sign in or Sign out."""
@@ -358,23 +396,31 @@ class PluginPages(QObject):
 
     def _shared_card(self, settings: Settings) -> Card:
         """What all plugins share."""
-        self.time_limit = sized_number(
-            NumberField(PLUGIN_TIME_LIMIT_RANGE_MS, settings.plugin_time_limit_ms, "ms")
+        self.time_limit = number_field(
+            "Plugin time limit per search in milliseconds",
+            PLUGIN_TIME_LIMIT_RANGE_MS,
+            settings.plugin_time_limit_ms,
+            "ms",
         )
-        self.time_limit.setAccessibleName("Plugin time limit per search in milliseconds")
+        self.pause_offline = ToggleSwitch(
+            "Pause automatic plugin refreshes without internet",
+            checked=settings.plugins_pause_offline,
+        )
         shared = Card()
-        self.pause_offline = ToggleSwitch("Pause automatic plugin refreshes without internet")
-        self.pause_offline.setChecked(settings.plugins_pause_offline)
         shared.add_row(
             "Pause plugins without internet",
             "Pauses automatic refreshes and resumes when internet returns. Cached items and "
             "manual actions stay available. Leave off for local or VPN-only services.",
             self.pause_offline,
+            search_words=("offline", "pausieren", "Verbindung"),
         )
-        self.internet_status = QLabel()
-        self.internet_status.setObjectName("rowDescription")
-        self.internet_status.setWordWrap(True)
-        shared.add_row("Internet connection", "Checked every 15 seconds.", self.internet_status)
+        self.internet_status = _status_label()
+        shared.add_row(
+            "Internet connection",
+            "Checked every 15 seconds.",
+            self.internet_status,
+            search_words=("offline", "network", "Netzwerk", "Internetverbindung"),
+        )
         shared.add_row(
             "Time limit per search",
             "Plugins search in the background, yet a slow one still makes typing lag. A "
@@ -382,6 +428,7 @@ class PluginPages(QObject):
             "out of ordinary searches until it lists new items; its keywords still search "
             "it. 0 turns the limit off.",
             with_unit(self.time_limit, "ms"),
+            search_words=("timeout", "performance", "Zeitlimit", "langsam"),
         )
         return shared
 
@@ -407,6 +454,7 @@ class PluginPages(QObject):
                 f"{breakable_path(self.data_folder)}\nInstalled plugins lie here; a plugin folder you copy in "
                 "loads as well.",
                 buttons,
+                search_words=("location", "Speicherort", "Pluginordner", "Verzeichnis"),
             )
             sections.append(folder)
         pages = (
@@ -548,6 +596,19 @@ def _keywords_field(words: tuple[str, ...], accessible_name: str) -> QLineEdit:
     field.setFixedWidth(KEYWORD_FIELD_WIDTH)
     field.setAccessibleName(accessible_name)
     return field
+
+
+def _status_label() -> QLabel:
+    label = QLabel()
+    label.setObjectName("rowDescription")
+    label.setWordWrap(True)
+    return label
+
+
+def _version_label(source: PluginSource) -> QLabel:
+    label = QLabel(f"Version {source.version}" if source.version else "No version")
+    label.setObjectName("unit")
+    return label
 
 
 def _source_location(source: PluginSource) -> str:

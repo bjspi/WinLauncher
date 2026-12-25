@@ -1,10 +1,15 @@
-"""Validate and persist edits, including delayed saves and settings file transfers."""
+"""Validate and persist edits, including delayed saves and settings file transfers.
+
+What is valid is saved even while another edit is not: a half-typed website must not
+hold back a switch on another page.
+"""
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import NamedTuple
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
@@ -18,14 +23,41 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from winlauncher.settings import Settings, SettingsFile, read_exported_settings
+from winlauncher.ui.file_pickers import pick_path, pick_save_path
 from winlauncher.ui.messages import ERROR, INFO, WARNING, ask, message
-from winlauncher.ui.settings_widgets import SaveStatus
-from winlauncher.ui.widgets import pick_path, pick_save_path
+from winlauncher.ui.settings_widgets import FieldNote, InvalidField, SaveStatus
 
 CHANGE_SAVE_MS = 300  # A switch, choice or list edit is saved this soon.
 TYPING_SAVE_MS = 1000  # Typed text is saved once typing paused this long.
 EXPORT_FILE_NAME = "WinLauncher settings.json"
 SETTINGS_FILE_FILTER = "WinLauncher settings (*.json)"
+
+# Copies some of a page's fields into the settings; raises ValueError for an invalid edit.
+FieldReader = Callable[[Settings], Settings]
+
+
+class PageProblem(NamedTuple):
+    page: str  # The title of the page with the invalid edit.
+    error: ValueError
+
+    @property
+    def text(self) -> str:
+        return f"{self.page} not saved: {self.error}"
+
+
+@dataclass(frozen=True, slots=True)
+class PageEdits:
+    """The settings as the pages show them; edits not valid yet keep their saved values."""
+
+    settings: Settings
+    problems: tuple[PageProblem, ...] = ()
+
+    def read(self, page: str, reader: FieldReader) -> PageEdits:
+        """Add the fields of `reader`, or its problem when they are not valid."""
+        try:
+            return replace(self, settings=reader(self.settings))
+        except ValueError as exc:
+            return replace(self, problems=(*self.problems, PageProblem(page, exc)))
 
 
 class SettingsEdits:
@@ -35,7 +67,7 @@ class SettingsEdits:
         self,
         parent: QWidget,
         settings: Settings,
-        read_settings: Callable[[], Settings],
+        read_edits: Callable[[], PageEdits],
         persist: Callable[[Settings], None] | None,
         replace_all: Callable[[Settings], None] | None,
         after_save: Callable[[], None],
@@ -43,7 +75,7 @@ class SettingsEdits:
         self.parent = parent
         self.original = settings
         self.result_settings = settings
-        self.read_settings = read_settings
+        self.read_edits = read_edits
         self.persist = persist
         self.replace_all = replace_all
         self.after_save = after_save
@@ -51,7 +83,8 @@ class SettingsEdits:
         self.save_timer.setSingleShot(True)
         self.save_timer.timeout.connect(self._save_edits)
         self.save_status = SaveStatus()
-        self.invalid_edits = ""
+        self.invalid_edits = ""  # Why some are not saved, naming their pages.
+        self._notes: list[FieldNote] = []  # Those explaining an invalid field now.
 
     def include_saved_exclusion(self, folder: Path | None, pattern: str | None) -> None:
         """Keep exclusions saved elsewhere until the dialog builds its Exclusions page."""
@@ -73,7 +106,7 @@ class SettingsEdits:
             and not ask(
                 self.parent,
                 "Close without these changes?",
-                f"{self.invalid_edits} Changes are saved only once they are valid.",
+                f"{self.invalid_edits} Changes there are saved only once they are valid.",
                 "Close anyway",
                 kind=WARNING,
             )
@@ -111,10 +144,9 @@ class SettingsEdits:
 
     def export_settings(self) -> None:
         """Write the settings as shown to a file the user picks."""
-        try:
-            settings = self.read_settings()
-        except ValueError as exc:
-            message(self.parent, "Check your settings", str(exc), WARNING)
+        edits = self.read_edits()
+        if edits.problems:
+            message(self.parent, "Check your settings", _reasons(edits.problems), WARNING)
             return
         path = pick_save_path(
             self.parent, "Export settings", EXPORT_FILE_NAME, SETTINGS_FILE_FILTER
@@ -122,7 +154,7 @@ class SettingsEdits:
         if path is None:
             return
         try:
-            SettingsFile(path).save(settings)
+            SettingsFile(path).save(edits.settings)
         except OSError as exc:
             message(self.parent, "Settings not exported", str(exc), ERROR)
             return
@@ -161,59 +193,65 @@ class SettingsEdits:
 
     def _has_edits(self) -> bool:
         """Whether the fields differ from what is saved; edits not valid yet count."""
-        try:
-            return self.read_settings() != self.original
-        except ValueError:
-            return True
+        edits = self.read_edits()
+        return bool(edits.problems) or edits.settings != self.original
 
     def _save_edits(self) -> None:
-        """Save the edits if they changed anything; the footer tells what came of it."""
+        """Save the valid edits; the footer tells what came of it."""
         try:
-            settings = self.read_settings()
-        except ValueError as exc:
-            self._show_problem(str(exc), invalid=True)
-            return
-        if settings == self.original:
-            self._show_problem("")
-            return
-        try:
-            self._store(settings)
+            self._store_valid()
         except OSError as exc:
-            self._show_problem(f"Not saved: {exc}")
+            self.save_status.problem(f"Not saved: {exc}")
 
     def save(self) -> bool:
-        """Validate and store the edits now, such as before a restart; a problem is told."""
+        """Store the valid edits now, such as before a restart; a problem is told.
+
+        False while something is not saved.
+        """
         self.save_timer.stop()
         try:
-            settings = self.read_settings()
-        except ValueError as exc:
-            self._show_problem(str(exc), invalid=True)
-            message(self.parent, "Check your settings", str(exc), WARNING)
-            return False
-        try:
-            self._store(settings)
+            self._store_valid()
         except OSError as exc:
             message(self.parent, "Settings not saved", str(exc), ERROR)
             return False
+        if self.invalid_edits:
+            message(self.parent, "Check your settings", self.invalid_edits, WARNING)
+            return False
         return True
 
-    def _store(self, settings: Settings) -> None:
+    def _store_valid(self) -> None:
         """Raise OSError when the settings file cannot be written."""
-        if self.persist:
-            self.persist(settings)
-        self.result_settings = settings
-        self.original = settings
-        self.invalid_edits = ""
-        self.save_status.saved()
-        self.after_save()
-
-    def _show_problem(self, problem: str, *, invalid: bool = False) -> None:
-        """Name why the edits are not saved in the footer, until it is cleared.
-
-        Only `invalid` edits make closing ask: typing fixes them, not a full disk.
-        """
-        self.invalid_edits = problem if invalid else ""
-        if problem:
-            self.save_status.problem(problem)
+        edits = self.read_edits()
+        self._explain(edits.problems)
+        changed = edits.settings != self.original
+        if changed:
+            if self.persist:
+                self.persist(edits.settings)
+            self.result_settings = edits.settings
+            self.original = edits.settings
+        if self.invalid_edits:
+            self.save_status.problem(self.invalid_edits)
+        elif changed:
+            self.save_status.saved()
         else:
             self.save_status.clear()
+        if changed:
+            self.after_save()
+
+    def _explain(self, problems: tuple[PageProblem, ...]) -> None:
+        """Say below each invalid field what is wrong with it, and no longer below the others.
+
+        Invalid edits also make closing ask: typing fixes them, unlike a full disk.
+        """
+        for note in self._notes:
+            note.explain("")
+        self._notes = []
+        for problem in problems:
+            if isinstance(problem.error, InvalidField):
+                problem.error.note.explain(str(problem.error))
+                self._notes.append(problem.error.note)
+        self.invalid_edits = _reasons(problems)
+
+
+def _reasons(problems: tuple[PageProblem, ...]) -> str:
+    return " ".join(problem.text for problem in problems)

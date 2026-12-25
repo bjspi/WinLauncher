@@ -112,8 +112,8 @@ class BarInput(QObject):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not modifiers:
             if self.bar.calculation_row.selected:
                 self.bar.copy_calculation()
-            elif self.bar.content_search is not None and not self.bar.results.count():
-                self.bar.search_contents()
+            elif self.bar.messages.content_search is not None and not self.bar.results.count():
+                self.bar.messages.search_contents()
             else:
                 self.bar.open_selected()
             return True
@@ -253,7 +253,7 @@ class BarInput(QObject):
         command = next((c for c in commands if c.shortcut == modifier), None)
         if command is None:
             if row is not None:
-                self.bar.show_status(f"No command uses {modifier} for {row.name}")
+                self.bar.messages.show_status(f"No command uses {modifier} for {row.name}")
             return True
         self.bar.command_requested.emit(hit, command)
         return True

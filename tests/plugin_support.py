@@ -31,7 +31,7 @@ class FakePlugin(Plugin):
     id = "fake"
     label = "Fake"
     keyword = "fk"
-    options = (PluginOption("count", "Count", 3, bounds=(1, 10)),)
+    options = (PluginOption("count", "Count", 3, bounds=(1, 10), search_words=("Anzahl",)),)
 
     def __init__(self):
         # A BaseException too, so SystemExit from a plugin can be exercised.

@@ -467,7 +467,7 @@ class ExplorerFlowTest(LauncherTest):
             SearchHit(CatalogItem(self.root / f"report {i}.txt", ItemKind.FILE), 100, "x")
             for i in range(20)
         ]
-        self.window.set_catalog_count(412_345)
+        self.window.messages.catalog_count = 412_345
         self.window.toggle_expanded()
         self.window.set_results(hits, 3)
         self.app.processEvents()

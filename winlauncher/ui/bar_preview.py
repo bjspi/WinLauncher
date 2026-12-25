@@ -14,6 +14,9 @@ if TYPE_CHECKING:
     from winlauncher.ui.window import LauncherWindow
 
 
+PREVIEW_OFF = "File preview is off. Turn it on in Settings → General."
+
+
 def _preview_subject(row: ResultRow | None) -> PreviewSubject | None:
     """What the preview pane shows for `row`: its file or folder, or its plugin item."""
     if row is None:
@@ -55,7 +58,10 @@ class BarPreview(QObject):
         The bar remembers it, also across starts, and opens the same way next time.
         The launcher bar only; the Explorer bar stays a narrow strip.
         """
-        if not self.enabled or self.bar.explorer_mode:
+        if self.bar.explorer_mode:
+            return
+        if not self.enabled:
+            self.bar.messages.show_status(PREVIEW_OFF)
             return
         self.bar.placement.remember_preview(not self.open)
         self.apply()

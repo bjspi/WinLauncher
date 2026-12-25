@@ -16,10 +16,10 @@ from winlauncher.plugins.search import PluginHit
 from winlauncher.search.commands import CommandHit
 from winlauncher.search.ranking import SearchHit
 from winlauncher.search.syntax_help import SyntaxTip
+from winlauncher.ui.line_icons import line_icon, line_icon_names
 from winlauncher.ui.menus import Menu
 from winlauncher.ui.result_rows import ResultRow
 from winlauncher.ui.theme import colors
-from winlauncher.ui.widgets import line_icon, line_icon_names
 
 if TYPE_CHECKING:
     from winlauncher.ui.window import LauncherWindow

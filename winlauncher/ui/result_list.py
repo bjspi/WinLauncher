@@ -26,6 +26,7 @@ from winlauncher.search.syntax_help import SyntaxTip
 from winlauncher.ui.file_transfer import file_mime_data, url_mime_data
 from winlauncher.ui.highlight import matched_positions
 from winlauncher.ui.icons import ResultIcons
+from winlauncher.ui.line_icons import line_icon
 from winlauncher.ui.plugins import PluginIcons
 from winlauncher.ui.result_rows import (
     LauncherHit,
@@ -35,7 +36,6 @@ from winlauncher.ui.result_rows import (
 )
 from winlauncher.ui.theme import colors
 from winlauncher.ui.website_icons import WebsiteIcons
-from winlauncher.ui.widgets import line_icon
 from winlauncher.websites import WebsiteTarget
 
 

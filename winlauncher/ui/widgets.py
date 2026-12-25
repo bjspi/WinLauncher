@@ -7,12 +7,11 @@ and quiet descriptions under every setting.
 
 from __future__ import annotations
 
-from functools import cache
-from pathlib import Path
+from collections.abc import Iterable
+from dataclasses import dataclass
 
 from PySide6.QtCore import (
     Property,
-    QByteArray,
     QEasingCurve,
     QPoint,
     QPointF,
@@ -31,18 +30,14 @@ from PySide6.QtGui import (
     QIntValidator,
     QPainter,
     QPen,
-    QPixmap,
     QRegularExpressionValidator,
     QResizeEvent,
     QShowEvent,
 )
-from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QCheckBox,
-    QDialog,
-    QFileDialog,
+    QComboBox,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLayout,
@@ -57,15 +52,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from winlauncher.ui.dialogs import run_modal
 from winlauncher.ui.theme import colors
 
 KEY_SPACING = 4
 LARGE_KEY_SPACING = 6
 NUMBER_FIELD_WIDTH = 88
-ICONS = Path(__file__).with_name("assets") / "icons"
-ICON_TINT_PLACEHOLDER = "#000000"  # The stroke color the SVG files are drawn with.
-ICON_SIZES = (16, 18, 20, 24, 32)
 
 SWITCH_SIZE = QSize(38, 22)
 SWITCH_KNOB_MARGIN = 3  # Between the knob and the track's edge.
@@ -77,40 +68,14 @@ SPINNER_FRAME_MS = 16  # About 60 frames a second.
 SPINNER_STEP_DEGREES = 6  # One turn a second.
 QT_ARC_UNITS = 16  # QPainter measures arcs in sixteenths of a degree.
 CARD_PADDING = 16
-INFO_ICON_SIZE = 40
-INFO_DIALOG_WIDTH = 480
-INFO_DIALOG_MARGIN = 24
-INFO_HEADER_SPACING = 16  # Between the icon and the texts.
-HERO_ICON_SIZE = 72  # A welcome's icon, centered above its texts.
 ROW_SPACING = 16  # Between a row's text and its control.
 BUTTON_SPACING = 8  # Between the buttons of a row of them.
-# A dialog's buttons are at least this wide, so a short "OK" is still easy to hit.
-DIALOG_BUTTON_MIN_WIDTH = 100
 ENTRY_ICON_SIZE = QSize(28, 28)
 HEADER_ICON_SIZE = 28  # The icon before a plugin card's title.
 ENTRY_ROW_HEIGHT = 44  # Two lines, such as a name and its state.
 # Room for a plugin's name and version; wider when the row has room, longer text is cut short.
 ENTRY_TILE_MIN_WIDTH = 180
 ENTRY_TILE_SPACING = 2  # Around each tile, so selected ones stay apart.
-
-
-def pick_path(parent: QWidget, title: str, filters: str | None = None) -> Path | None:
-    """A file matching `filters`, or a folder without them; None if cancelled.
-
-    The picker is modal only to `parent`'s window. QFileDialog's static functions
-    make it modal to the whole application, which blocks the search bar, so Quick
-    Switch could not search for the file while the picker is open.
-    """
-    dialog = QFileDialog(parent, title)
-    if filters is None:
-        dialog.setFileMode(QFileDialog.FileMode.Directory)
-        dialog.setOption(QFileDialog.Option.ShowDirsOnly)
-    else:
-        dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
-        dialog.setNameFilters(filters.split(";;"))
-    chosen = dialog.selectedFiles() if run_modal(dialog) else []
-    dialog.deleteLater()
-    return Path(chosen[0]) if chosen else None
 
 
 def key_caps(*combinations: tuple[str, ...], large: bool = False) -> QWidget:
@@ -142,52 +107,6 @@ def key_caps(*combinations: tuple[str, ...], large: bool = False) -> QWidget:
     return keys
 
 
-def pick_save_path(parent: QWidget, title: str, name: str, filters: str) -> Path | None:
-    """Where to save a new file, suggesting `name`; None if cancelled. Modal like `pick_path`."""
-    dialog = QFileDialog(parent, title)
-    dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
-    dialog.setNameFilters(filters.split(";;"))
-    dialog.selectFile(name)
-    chosen = dialog.selectedFiles() if run_modal(dialog) else []
-    dialog.deleteLater()
-    return Path(chosen[0]) if chosen else None
-
-
-def line_icon(name: str, color: str | None = None, selected_color: str | None = None) -> QIcon:
-    """A tinted line icon from `assets/icons`; `selected_color` tints the selected state.
-
-    Without a color it takes the active theme's faint text color, as it is now:
-    callers that keep the icon set it again when the theme changes.
-    """
-    color = color or colors().faint
-    return _tinted_icon(name, color, selected_color or color)
-
-
-@cache
-def line_icon_names() -> frozenset[str]:
-    """The names `line_icon` knows, such as "folder"."""
-    return frozenset(path.stem for path in ICONS.glob("*.svg"))
-
-
-@cache
-def _tinted_icon(name: str, color: str, selected_color: str) -> QIcon:
-    icon = QIcon()
-    for mode, tint in ((QIcon.Mode.Normal, color), (QIcon.Mode.Selected, selected_color)):
-        svg = (
-            (ICONS / f"{name}.svg").read_text(encoding="utf-8").replace(ICON_TINT_PLACEHOLDER, tint)
-        )
-        renderer = QSvgRenderer(QByteArray(svg.encode()))
-        for size in ICON_SIZES:
-            pixmap = QPixmap(size * 2, size * 2)  # Sharp on high-DPI screens.
-            pixmap.setDevicePixelRatio(2)
-            pixmap.fill(Qt.GlobalColor.transparent)
-            painter = QPainter(pixmap)
-            renderer.render(painter, QRectF(0, 0, size, size))
-            painter.end()
-            icon.addPixmap(pixmap, mode)
-    return icon
-
-
 class ToggleSwitch(QCheckBox):
     """A checkbox drawn as an animated on/off switch; it keeps QCheckBox's API.
 
@@ -195,7 +114,9 @@ class ToggleSwitch(QCheckBox):
     give it an accessible name instead.
     """
 
-    def __init__(self, accessible_name: str = "", parent: QWidget | None = None):
+    def __init__(
+        self, accessible_name: str = "", *, checked: bool = False, parent: QWidget | None = None
+    ):
         super().__init__(parent)
         self.setAccessibleName(accessible_name)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -204,6 +125,7 @@ class ToggleSwitch(QCheckBox):
         self._animation = QPropertyAnimation(self, b"position", self)
         self._animation.setDuration(SWITCH_ANIMATION_MS)
         self._animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.setChecked(checked)
         self.toggled.connect(self._animate)
 
     def _get_position(self) -> float:
@@ -321,36 +243,67 @@ class PageHeader(QWidget):
         layout.addWidget(explanation)
 
 
+@dataclass(frozen=True)
+class CardRow:
+    """What a card's row says, so Settings can search it, and the row itself."""
+
+    title: str
+    description: str
+    search_words: tuple[str, ...]
+    widget: QWidget
+
+
 class Card(QFrame):
     """A rounded group of settings; rows are separated by hairlines.
 
     `add_row` puts a control beside its title and description; `add_block` puts
-    a larger widget, such as a list or an editor, below them. `rows` keeps each
-    row's title, description and widget, so Settings can search them.
+    a larger widget, such as a list or an editor, below them. A `note` below the
+    texts or the larger widget says what is wrong with the edit.
+
+    `search_words` are other words people look for the setting by, also in other
+    languages: hotkey or Tastenkürzel for a shortcut. They are never shown.
     """
 
-    def __init__(self, title: str = "", parent: QWidget | None = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("card")
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(CARD_PADDING, 6, CARD_PADDING, 6)
         self._layout.setSpacing(0)
-        self.title = title
-        self.rows: list[tuple[str, str, QWidget]] = []
+        self.rows: list[CardRow] = []
         self.heading = ""  # The header's title, once `add_header` added one.
 
-    def add_row(self, title: str, description: str, control: QWidget) -> QWidget:
+    def add_row(
+        self,
+        title: str,
+        description: str,
+        control: QWidget,
+        note: QLabel | None = None,
+        *,
+        search_words: tuple[str, ...] = (),
+    ) -> QWidget:
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 10, 0, 10)
         layout.setSpacing(ROW_SPACING)
-        layout.addLayout(_texts(title, description), 1)
+        texts = _texts(title, description)
+        if note is not None:
+            texts.addWidget(note)
+        layout.addLayout(texts, 1)
         layout.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
         self._append(row)
-        self.rows.append((title, description, row))
+        self.rows.append(CardRow(title, description, search_words, row))
         return row
 
-    def add_block(self, title: str, description: str, content: QWidget) -> QWidget:
+    def add_block(
+        self,
+        title: str,
+        description: str,
+        content: QWidget,
+        note: QLabel | None = None,
+        *,
+        search_words: tuple[str, ...] = (),
+    ) -> QWidget:
         block = QWidget()
         layout = QVBoxLayout(block)
         layout.setContentsMargins(0, 12, 0, 12)
@@ -358,8 +311,10 @@ class Card(QFrame):
         if title or description:
             layout.addLayout(_texts(title, description))
         layout.addWidget(content)
+        if note is not None:
+            layout.addWidget(note)
         self._append(block)
-        self.rows.append((title, description, block))
+        self.rows.append(CardRow(title, description, search_words, block))
         return block
 
     def add_header(self, icon: QIcon, title: str, description: str, control: QWidget) -> None:
@@ -378,7 +333,7 @@ class Card(QFrame):
         layout.addLayout(_texts(title, description), 1)
         layout.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
         self._append(header)
-        self.rows.append((title, description, header))
+        self.rows.append(CardRow(title, description, (), header))
         self.heading = title  # Names the card's details, such as in a search result.
 
     def show_details(self, visible: bool) -> None:
@@ -541,43 +496,32 @@ class NumberField(QLineEdit):
             super().wheelEvent(event)
 
 
-def sized_number(field: NumberField) -> NumberField:
+def number_field(
+    accessible_name: str,
+    bounds: tuple[int, int],
+    value: float,
+    unit: str = "",
+    *,
+    decimals: int = 0,
+) -> NumberField:
     """A number field as wide as the others in Settings, its digits at the right."""
+    field = NumberField(bounds, value, unit, decimals=decimals)
+    field.setAccessibleName(accessible_name)
     field.setFixedWidth(NUMBER_FIELD_WIDTH)
     field.setAlignment(Qt.AlignmentFlag.AlignRight)
     return field
 
 
-def _side_header(icon: QIcon, heading: QLabel, subtitle: QLabel) -> QHBoxLayout:
-    """A small icon at the left, the heading and the text beside it."""
-    header = QHBoxLayout()
-    header.setSpacing(INFO_HEADER_SPACING)
-    logo = QLabel()
-    logo.setFixedSize(INFO_ICON_SIZE, INFO_ICON_SIZE)
-    logo.setPixmap(icon.pixmap(INFO_ICON_SIZE, INFO_ICON_SIZE))
-    header.addWidget(logo, 0, Qt.AlignmentFlag.AlignTop)
-    texts = QVBoxLayout()
-    texts.setSpacing(6)
-    texts.addWidget(heading)
-    texts.addWidget(subtitle)
-    texts.addStretch(1)
-    header.addLayout(texts, 1)
-    return header
-
-
-def _hero_header(icon: QIcon, heading: QLabel, subtitle: QLabel) -> QVBoxLayout:
-    """A large icon centered above the centered heading and text."""
-    header = QVBoxLayout()
-    header.setSpacing(8)
-    logo = QLabel()
-    logo.setFixedSize(HERO_ICON_SIZE, HERO_ICON_SIZE)
-    logo.setPixmap(icon.pixmap(HERO_ICON_SIZE, HERO_ICON_SIZE))
-    header.addWidget(logo, 0, Qt.AlignmentFlag.AlignHCenter)
-    header.addSpacing(4)
-    for label in (heading, subtitle):
-        label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        header.addWidget(label, 0, Qt.AlignmentFlag.AlignHCenter)
-    return header
+def choice_box(
+    accessible_name: str, choices: Iterable[tuple[str, object]], chosen: object = None
+) -> QComboBox:
+    """A box offering labels with a value each; `currentData` is the chosen value."""
+    box = QComboBox()
+    box.setAccessibleName(accessible_name)
+    for label, value in choices:
+        box.addItem(label, value)
+    box.setCurrentIndex(max(0, box.findData(chosen)))
+    return box
 
 
 def breakable_path(path: object) -> str:
@@ -587,20 +531,6 @@ def breakable_path(path: object) -> str:
     whole page. The zero-width spaces are invisible.
     """
     return str(path).replace("\\", "\\\u200b")
-
-
-class _DialogButton(QPushButton):
-    """A dialog's button: never narrower than `DIALOG_BUTTON_MIN_WIDTH`, nor than its text.
-
-    A minimum width in the style sheet would become an explicit minimum, below the
-    text's width, to which a crowded layout then squeezes a long label.
-    """
-
-    def sizeHint(self) -> QSize:
-        hint = super().sizeHint()
-        if self.objectName() != "linkButton":
-            hint.setWidth(max(hint.width(), DIALOG_BUTTON_MIN_WIDTH))
-        return hint
 
 
 class ButtonRow(QWidget):
@@ -679,142 +609,3 @@ class FlowLayout(QLayout):
             x += size.width() + self.spacing()
             line_height = max(line_height, size.height())
         return y + line_height - rect.y()
-
-
-class InfoDialog(QDialog):
-    """A small dialog with WinLauncher's look: header, cards of facts, a button bar.
-
-    For status, information and message windows that a stock message box would
-    render as a big system icon above a block of text. The body holds a 40 px
-    icon, a heading and a text above any cards; the bar below carries the
-    buttons, with link-style or plain helper buttons at its left.
-    """
-
-    def __init__(
-        self,
-        title: str,
-        subtitle: str,
-        icon: QIcon,
-        parent: QWidget | None = None,
-        *,
-        width: int = INFO_DIALOG_WIDTH,
-        hero: bool = False,
-    ):
-        """`hero` centers a large icon above the texts, for a welcome; otherwise the
-        icon stands small beside them."""
-        super().__init__(parent)
-        self.setObjectName("infoDialog")
-        self.setWindowTitle(title)
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-        root.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
-        body = QWidget()
-        body.setObjectName("infoBody")
-        self._layout = QVBoxLayout(body)
-        self._layout.setContentsMargins(INFO_DIALOG_MARGIN, 22, INFO_DIALOG_MARGIN, 20)
-        self._layout.setSpacing(16)
-        heading = QLabel(title)
-        heading.setObjectName("heroTitle" if hero else "infoTitle")
-        heading.setWordWrap(True)
-        self.subtitle = QLabel(subtitle)
-        self.subtitle.setObjectName("infoText")
-        self.subtitle.setWordWrap(True)
-        self.subtitle.setOpenExternalLinks(True)
-        self.subtitle.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
-        # Wrapping labels beside the icon are narrower by it; centered ones are not.
-        self._text_inset = 0 if hero else INFO_ICON_SIZE + INFO_HEADER_SPACING
-        header = (_hero_header if hero else _side_header)(icon, heading, self.subtitle)
-        self._layout.addLayout(header)
-        # Wrapping labels get an explicit width: nested layouts misjudge their height otherwise.
-        self._wrapped = [heading, self.subtitle]
-        self._content: list[QWidget] = []
-        root.addWidget(body)
-        footer = QWidget()
-        footer.setObjectName("infoFooter")
-        self._buttons = QHBoxLayout(footer)
-        self._buttons.setContentsMargins(INFO_DIALOG_MARGIN, 12, INFO_DIALOG_MARGIN, 12)
-        self._buttons.setSpacing(8)
-        self._buttons.addStretch(1)
-        self._left = 0  # Helper buttons before the stretch.
-        root.addWidget(footer)
-        self.set_width(width)
-
-    def set_width(self, width: int) -> None:
-        """Fix the dialog, its texts and its content to `width`; the height follows."""
-        self.content_width = width - 2 * INFO_DIALOG_MARGIN
-        for label in self._wrapped:
-            if label is not None:
-                label.setFixedWidth(self.content_width - self._text_inset)
-        for widget in self._content:
-            widget.setFixedWidth(self.content_width)
-        self.setFixedWidth(width)
-        self.adjustSize()
-
-    def add_facts(self, facts: list[tuple[str, str]]) -> QFrame:
-        """A card of label/value rows; values are selectable rich text (links open)."""
-        card = QFrame()
-        card.setObjectName("factCard")
-        grid = QGridLayout(card)
-        grid.setContentsMargins(16, 12, 16, 12)
-        grid.setHorizontalSpacing(18)
-        grid.setVerticalSpacing(8)
-        for row, (label, value) in enumerate(facts):
-            name = QLabel(label)
-            name.setObjectName("factLabel")
-            grid.addWidget(name, row, 0, Qt.AlignmentFlag.AlignTop)
-            text = QLabel(tint_links(value))
-            text.setObjectName("factValue")
-            text.setTextFormat(Qt.TextFormat.RichText)
-            text.setOpenExternalLinks(True)
-            text.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
-            text.setWordWrap(True)
-            grid.addWidget(text, row, 1)
-        grid.setColumnStretch(1, 1)
-        self.add_widget(card)
-        return card
-
-    def add_widget(self, widget: QWidget) -> None:
-        widget.setFixedWidth(self.content_width)  # The dialog is as wide as its content.
-        self._content.append(widget)
-        self._layout.addWidget(widget)
-
-    def add_button(self, text: str, slot, *, primary: bool = False) -> QPushButton:
-        """A button at the right of the bar; the primary one is filled and answers Enter."""
-        button = self._button(text, slot)
-        if primary:
-            button.setObjectName("primary")
-            button.setDefault(True)
-        self._buttons.addWidget(button)
-        return button
-
-    def add_helper(self, text: str, slot, *, link: bool = False) -> QPushButton:
-        """A button at the left of the bar, such as "Open data folder" or a details toggle."""
-        button = self._button(text, slot)
-        if link:
-            button.setObjectName("linkButton")
-        self._buttons.insertWidget(self._left, button)
-        self._left += 1
-        return button
-
-    @staticmethod
-    def _button(text: str, slot) -> QPushButton:
-        button = _DialogButton(text)
-        button.clicked.connect(slot)
-        # Only the primary button is the default, however the focus moves.
-        button.setAutoDefault(False)
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
-        return button
-
-    def finish(self) -> None:
-        """Fit the height to the wrapped text."""
-        self.adjustSize()
-
-    def exec(self) -> int:
-        self.finish()
-        return super().exec()
-
-
-def tint_links(text: str) -> str:
-    """Links in the accent color; Qt's default link blue is unreadable on the dark theme."""
-    return text.replace("<a ", f'<a style="color: {colors().accent}; text-decoration: none;" ')

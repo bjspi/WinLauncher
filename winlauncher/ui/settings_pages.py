@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 
-from PySide6.QtWidgets import QComboBox, QLineEdit, QPlainTextEdit, QWidget
+from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QWidget
 
 from winlauncher.settings import (
     AUTO_HIDE_RANGE_SECONDS,
@@ -20,18 +20,26 @@ from winlauncher.ui.folder_list import PathList
 from winlauncher.ui.messages import ERROR, message
 from winlauncher.ui.settings_edits import SettingsEdits
 from winlauncher.ui.settings_widgets import (
+    FieldNote,
     settings_button,
     split_commas,
     split_lines,
     with_unit,
 )
-from winlauncher.ui.widgets import Card, NumberField, ToggleSwitch, section_title, sized_number
+from winlauncher.ui.widgets import (
+    Card,
+    ToggleSwitch,
+    choice_box,
+    number_field,
+    section_title,
+)
 
 APPEARANCE_CHOICES = (
     ("Match Windows", Appearance.SYSTEM),
     ("Light", Appearance.LIGHT),
     ("Dark", Appearance.DARK),
 )
+TOOL_ORDER_CHOICES = (("Tools first", True), ("Files first", False))
 PATTERNS_HEIGHT = 150
 
 
@@ -53,52 +61,61 @@ class GeneralPage:
         self.startup_state = startup_state
 
     def build(self, settings: Settings) -> list[QWidget]:
-        self.autostart = ToggleSwitch("Start WinLauncher when I sign in to Windows")
+        return [
+            section_title("Startup"),
+            self._startup_card(),
+            section_title("Appearance"),
+            self._looks_card(settings),
+            section_title("Search bar"),
+            self._search_bar_card(settings),
+            section_title("Settings file"),
+            self._transfer_card(),
+        ]
+
+    def _startup_card(self) -> Card:
+        self.autostart = ToggleSwitch(
+            "Start WinLauncher when I sign in to Windows", checked=bool(self.startup_enabled)
+        )
         self.autostart.setEnabled(self.set_startup is not None)
-        self.autostart.setChecked(bool(self.startup_enabled))
         self.autostart.clicked.connect(self._toggle_startup)
-        startup = Card()
-        startup.add_row(
+        card = Card()
+        card.add_row(
             "Start with Windows",
             "Launch WinLauncher in the tray when you sign in. Applies immediately.",
             self.autostart,
+            search_words=("autostart", "startup", "boot", "login", "logon", "Anmeldung"),
         )
-        bar = self._search_bar(settings)
-        self.appearance = QComboBox()
-        self.appearance.setAccessibleName("Appearance")
-        for label, appearance in APPEARANCE_CHOICES:
-            self.appearance.addItem(label, appearance.value)
-        self.appearance.setCurrentIndex(self.appearance.findData(settings.appearance))
-        looks = Card()
-        looks.add_row(
+        return card
+
+    def _looks_card(self, settings: Settings) -> Card:
+        self.appearance = choice_box("Appearance", APPEARANCE_CHOICES, settings.appearance)
+        card = Card()
+        card.add_row(
             "Theme",
             "Light or dark colors; Match Windows follows your Windows setting.",
             self.appearance,
+            search_words=("appearance", "colour", "design", "Aussehen", "Farben", "dunkel", "hell"),
         )
-        transfer = Card()
-        transfer.add_row(
+        return card
+
+    def _transfer_card(self) -> Card:
+        card = Card()
+        card.add_row(
             "Export settings",
             "Save all settings to a file, for another computer or as a backup. "
             "Plugin sign-ins are not included.",
             settings_button("Export…", self.edits.export_settings),
+            search_words=("sync", "sichern", "Sicherung", "exportieren", "Einstellungen"),
         )
         if self.edits.replace_all is not None:
-            transfer.add_row(
+            card.add_row(
                 "Import settings",
                 "Replace all settings with exported ones. Search folders that do not exist on "
                 "this computer are kept, but find nothing.",
                 settings_button("Import…", self.edits.import_settings),
+                search_words=("restore", "wiederherstellen", "importieren", "Einstellungen"),
             )
-        return [
-            section_title("Startup"),
-            startup,
-            section_title("Appearance"),
-            looks,
-            section_title("Search bar"),
-            bar,
-            section_title("Settings file"),
-            transfer,
-        ]
+        return card
 
     def read(self, settings: Settings) -> Settings:
         return replace(
@@ -111,70 +128,78 @@ class GeneralPage:
             appearance=self.appearance.currentData(),
         )
 
-    def _search_bar(self, settings: Settings) -> Card:
-        self.ctrl_interval = sized_number(
-            NumberField(DOUBLE_CTRL_RANGE_MS, settings.double_ctrl_ms, "ms")
+    def _search_bar_card(self, settings: Settings) -> Card:
+        self.ctrl_interval = number_field(
+            "Double-Ctrl interval in milliseconds",
+            DOUBLE_CTRL_RANGE_MS,
+            settings.double_ctrl_ms,
+            "ms",
         )
-        self.ctrl_interval.setAccessibleName("Double-Ctrl interval in milliseconds")
-        self.auto_hide_delay = sized_number(
-            NumberField(AUTO_HIDE_RANGE_SECONDS, settings.auto_hide_seconds, "seconds", decimals=1)
+        self.auto_hide_delay = number_field(
+            "Seconds until the empty bar closes in another window; 0 never",
+            AUTO_HIDE_RANGE_SECONDS,
+            settings.auto_hide_seconds,
+            "seconds",
+            decimals=1,
         )
-        self.auto_hide_delay.setAccessibleName(
-            "Seconds until the empty bar closes in another window; 0 never"
+        self.auto_hide_typed_delay = number_field(
+            "Seconds until a bar with a search closes in another window; 0 never",
+            AUTO_HIDE_TYPED_RANGE_SECONDS,
+            settings.auto_hide_typed_seconds,
+            "seconds",
+            decimals=1,
         )
-        self.auto_hide_typed_delay = sized_number(
-            NumberField(
-                AUTO_HIDE_TYPED_RANGE_SECONDS,
-                settings.auto_hide_typed_seconds,
-                "seconds",
-                decimals=1,
-            )
+        self.limit = number_field("Maximum results", RESULT_LIMIT_RANGE, settings.max_results)
+        self.file_preview = ToggleSwitch(
+            "Preview the selected file with Alt+P", checked=settings.file_preview
         )
-        self.auto_hide_typed_delay.setAccessibleName(
-            "Seconds until a bar with a search closes in another window; 0 never"
-        )
-        self.limit = sized_number(NumberField(RESULT_LIMIT_RANGE, settings.max_results))
-        self.limit.setAccessibleName("Maximum results")
-        bar = Card()
-        bar.add_row(
+        card = Card()
+        card.add_row(
             "Double-Ctrl speed",
             "How quickly the second Ctrl press must follow the first.",
             with_unit(self.ctrl_interval, "ms"),
+            search_words=("hotkey", "shortcut", "keybinding", "Tastenkürzel", "Strg", "Tempo"),
         )
-        bar.add_row(
+        card.add_row(
             "Close search bar after switching windows",
             "Seconds the empty bar stays open once another window has the focus. 0 keeps it open.",
             with_unit(self.auto_hide_delay, "s"),
+            search_words=("hide", "delay", "timeout", "ausblenden", "schließen", "Verzögerung"),
         )
-        bar.add_row(
+        card.add_row(
             "Close search bar with text after switching",
             "The same with text typed in the bar, so a search you still need lasts longer. "
             "0 keeps it open.",
             with_unit(self.auto_hide_typed_delay, "s"),
+            search_words=("hide", "delay", "timeout", "ausblenden", "schließen", "Verzögerung"),
         )
-        bar.add_row(
-            "Maximum results", "How many results a search lists.", with_unit(self.limit, "")
+        card.add_row(
+            "Maximum results",
+            "How many results a search lists.",
+            with_unit(self.limit, ""),
+            search_words=("limit", "count", "Anzahl", "Treffer", "Ergebnisse"),
         )
-        self.file_preview = ToggleSwitch("Preview the selected file with Alt+P")
-        self.file_preview.setChecked(settings.file_preview)
-        bar.add_row(
+        card.add_row(
             "File preview",
             "Alt+P (or F3) shows images, PDF pages, text and folder contents beside the results. "
             "The bar opens with it as you left it.",
             self.file_preview,
+            search_words=("quick look", "thumbnail", "Vorschau", "Bilder"),
         )
         if self.placement is not None:
-            self.centered = ToggleSwitch("Open the search bar centered")
-            self.centered.setChecked(self.placement.centered)
+            self.centered = ToggleSwitch(
+                "Open the search bar centered", checked=self.placement.centered
+            )
             self.centered.clicked.connect(self.placement.set_centered)
             self.placement.centered_changed.connect(self.centered.setChecked)
-            bar.add_row(
+            card.add_row(
                 "Center search bar",
                 "Open it centered on the screen. Dragging the bar elsewhere turns this off; "
                 "drag its left or right edge to change its width. Applies immediately.",
                 self.centered,
+                search_words=("position", "location", "monitor", "zentrieren", "Mitte", "Breite"),
             )
-        return bar
+        return card
 
     def _toggle_startup(self, enabled: bool) -> None:
         if self.set_startup is None:
@@ -190,21 +215,21 @@ class GeneralPage:
 
 class ExplorerPage:
     def build(self, settings: Settings) -> list[QWidget]:
-        self.explorer = ToggleSwitch("Search when typing in Explorer's file view")
-        self.explorer.setChecked(settings.explorer_typing)
-        self.explorer_tool_order = QComboBox()
-        self.explorer_tool_order.setAccessibleName("Explorer tool order")
-        self.explorer_tool_order.addItem("Tools first", True)
-        self.explorer_tool_order.addItem("Files first", False)
-        self.explorer_tool_order.setCurrentIndex(
-            self.explorer_tool_order.findData(settings.explorer_tools_first)
+        self.explorer = ToggleSwitch(
+            "Search when typing in Explorer's file view", checked=settings.explorer_typing
         )
-        self.explorer_tools_fuzzy = ToggleSwitch("Fuzzy matching for tools")
-        self.explorer_tools_fuzzy.setChecked(settings.explorer_tools_fuzzy)
-        self.explorer_scan_network = ToggleSwitch("Search subfolders of network folders")
-        self.explorer_scan_network.setChecked(settings.explorer_scan_network)
-        self.quick_switch = ToggleSwitch("Quick Switch in Open and Save dialogs")
-        self.quick_switch.setChecked(settings.quick_switch)
+        self.explorer_tool_order = choice_box(
+            "Explorer tool order", TOOL_ORDER_CHOICES, settings.explorer_tools_first
+        )
+        self.explorer_tools_fuzzy = ToggleSwitch(
+            "Fuzzy matching for tools", checked=settings.explorer_tools_fuzzy
+        )
+        self.explorer_scan_network = ToggleSwitch(
+            "Search subfolders of network folders", checked=settings.explorer_scan_network
+        )
+        self.quick_switch = ToggleSwitch(
+            "Quick Switch in Open and Save dialogs", checked=settings.quick_switch
+        )
         self.quick_switch.setToolTip(
             "Choosing a folder opens it in the dialog; choosing a file enters its name "
             "without confirming."
@@ -215,24 +240,28 @@ class ExplorerPage:
             "Typing in a folder's file list opens a compact bar for that folder; Explorer "
             "follows the result you pick.",
             self.explorer,
+            search_words=("filter", "file manager", "tippen", "Dateimanager"),
         )
         card.add_row(
             "Quick Switch",
             "Type in an Open or Save dialog to search everywhere. Ctrl+G jumps the dialog "
             "to the folder open in Explorer.",
             self.quick_switch,
+            search_words=("file picker", "Dateidialog", "öffnen", "speichern"),
         )
         card.add_row(
             "Explorer tool order",
             "Tools enabled under Commands can appear before or after direct folder "
             "entries. Matches in subfolders follow both groups.",
             self.explorer_tool_order,
+            search_words=("sort", "Reihenfolge", "Werkzeuge"),
         )
         card.add_row(
             "Fuzzy matching for tools",
             "Allow loose letter matches in Explorer tool titles and keywords. Off: Cla "
             "matches Claude, cud does not. File matching is independent.",
             self.explorer_tools_fuzzy,
+            search_words=("typo", "unscharf", "Tippfehler", "Werkzeuge"),
         )
         card.add_row(
             "Subfolders on network drives",
@@ -240,6 +269,7 @@ class ExplorerPage:
             "subfolders. Scanning a large share loads the network; its folder's own "
             "entries are always listed.",
             self.explorer_scan_network,
+            search_words=("nas", "smb", "Netzwerk", "Netzlaufwerk", "Freigabe", "Unterordner"),
         )
         return [card]
 
@@ -266,30 +296,37 @@ class ExclusionsPage:
         )
         self.markers = QLineEdit(", ".join(settings.marker_files))
         self.markers.setAccessibleName("Marker file names, comma-separated")
-        self.keep_marked = ToggleSwitch("Keep marked folders themselves findable")
-        self.keep_marked.setChecked(settings.keep_marked_folders)
+        self.markers_note = FieldNote()
+        self.keep_marked = ToggleSwitch(
+            "Keep marked folders themselves findable", checked=settings.keep_marked_folders
+        )
         card = Card()
         card.add_block(
             "Excluded folders and entries",
             "Skipped with everything inside them; single entries come from a result's menu.",
             self.excluded,
+            search_words=("ignore", "hide", "ausschließen", "ausblenden", "Ordner"),
         )
         card.add_block(
             "Patterns",
             "One per line: names such as node_modules or *.lnk, or paths such as Android/**/build.",
             self.patterns,
+            search_words=("wildcard", "glob", "ignore", "Muster", "Platzhalter"),
         )
         card.add_block(
             "Marker files",
             "A folder that contains one of these files is skipped entirely. Separate "
             "names with commas.",
             self.markers,
+            self.markers_note,
+            search_words=("nobackup", "ignore", "Markierung", "Markerdatei"),
         )
         card.add_row(
             "Keep marked folders findable",
             "The marked folder itself still shows up in results; only what is inside "
             "it is skipped.",
             self.keep_marked,
+            search_words=("nobackup", "Markierung", "markierte Ordner"),
         )
         return [card]
 
@@ -298,6 +335,9 @@ class ExclusionsPage:
             settings,
             excluded_paths=self.excluded.paths(),
             excluded_patterns=split_lines(self.patterns.toPlainText()),
-            marker_files=split_commas(self.markers.text()),
             keep_marked_folders=self.keep_marked.isChecked(),
         )
+
+    def read_markers(self, settings: Settings) -> Settings:
+        with self.markers_note.covers():
+            return replace(settings, marker_files=split_commas(self.markers.text()))

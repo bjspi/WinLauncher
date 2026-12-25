@@ -30,6 +30,7 @@ from winlauncher.ui.bar_placement import COMPACT_WIDTH, EXPANDED_WIDTH, BarPlace
 from winlauncher.ui.controller import BAR_PLACEMENT_FILE
 from winlauncher.ui.file_transfer import DROPEFFECT_COPY, DROPEFFECT_MOVE, PREFERRED_DROP_EFFECT
 from winlauncher.ui.tasks import TaskCategory
+from winlauncher.ui.window import LauncherWindow
 from winlauncher.websites import WebsiteTarget
 
 
@@ -171,7 +172,7 @@ class WindowActionTest(LauncherTest):
         actions["Settings…"].trigger()
         actions["Refresh catalog"].trigger()
         actions["Expanded view"].trigger()
-        self.assertTrue(self.window.expanded)
+        self.assertTrue(self.window.placement.expanded)
         self.assertEqual(requests, ["settings", "rescan"])
         actions["Hide"].trigger()
         self.assertFalse(self.window.isVisible())
@@ -238,7 +239,7 @@ class WindowActionTest(LauncherTest):
         # Files have no Alt command; unused modifiers keep their old meaning.
         QTest.keyClick(self.window.query, Qt.Key.Key_3, ctrl | alt)
         self.assertEqual(len(ran), 4)
-        self.assertIn("No command uses Alt for notes.txt", self.window.status.text())
+        self.assertIn("No command uses Alt for notes.txt", self.window.messages.status.text())
         self.assertFalse(self.window.interaction.run_shortcut(self.window.selected_row(), "Shift"))
         self.assertEqual(self.menu_titles()["Claude"].text(), "Claude\tAlt+Enter")
 
@@ -352,6 +353,12 @@ class WindowActionTest(LauncherTest):
         self.assertEqual(window.width(), COMPACT_WIDTH + 100 + 2 * SHADOW_MARGIN)
         window.toggle_expanded()  # Wider than the test screen, so as wide as it.
         self.assertEqual(window.width(), min(EXPANDED_WIDTH + 2 * SHADOW_MARGIN, area.width()))
+        restarted = LauncherWindow(
+            c.website_icons, placement=BarPlacement(self.data / BAR_PLACEMENT_FILE)
+        )
+        self.addCleanup(restarted.deleteLater)
+        self.assertTrue(restarted.expand_action.isChecked())
+        self.assertEqual(restarted.placement.width, EXPANDED_WIDTH)
 
     def test_the_explorer_bar_does_not_change_the_launcher_placement(self):
         c, window = self.controller, self.window

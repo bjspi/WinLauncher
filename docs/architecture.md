@@ -86,15 +86,20 @@ flowchart TD
 | `ui/search_session.py` | Search timing, cancellation and pending actions. Resolves Ctrl+Shift+Enter against the current query before choosing an app launch or a menu command |
 | `ui/result_actions.py` | Result launches, Explorer selection, previews, favorites and history |
 | `ui/window.py`, `ui/bar_widgets.py` | Launcher layout, query state, kind filters and calculator row |
+| `ui/bar_messages.py` | What the bar says besides its results: messages in their place, their summary, confirmations and indexing activity |
 | `ui/bar_input.py` | Keyboard shortcuts, clicks, folder navigation and Explorer selection signals |
 | `ui/bar_focus.py`, `ui/bar_geometry.py` | Activation, auto-hide, sizing, positioning and Explorer docking |
 | `ui/bar_preview.py` | Showing the preview pane and following the current result |
 | `ui/result_list.py`, `ui/result_menu.py` | Result rendering, selection and actions bound to the clicked row |
-| `ui/settings.py`, `ui/settings_widgets.py` | Lazy page construction, shared navigation and layout |
-| `ui/settings_pages.py`, `ui/folder_settings.py` | Page-specific controls and values, catalog analysis and suggestions |
-| `ui/settings_edits.py` | Edit timers, validation feedback, persistence, export and import |
+| `ui/settings.py` | Which pages Settings has, and combining their edits |
+| `ui/settings_navigation.py`, `ui/settings_sidebar.py` | The page list, building a page when first shown, the plugins' pages, opening a found setting; the frame around the list |
+| `ui/settings_widgets.py`, `ui/remembered_size.py` | Page layout, the notes below invalid fields and the save status; the window's size between openings |
+| `ui/settings_pages.py`, `ui/folder_settings.py`, `ui/shortcuts_page.py` | Page-specific controls and values, catalog analysis and suggestions, the list of shortcuts |
+| `ui/entry_editor.py`, `ui/websites.py`, `ui/commands.py` | The list with a form of the Websites and Commands pages, and what each adds to it |
+| `ui/undo_remove.py` | Remove and Undo remove for every list in Settings |
+| `ui/settings_edits.py` | Edit timers, saving what is valid, validation feedback, export and import |
 | `ui/settings_changes.py` | Applying saved settings to the affected services and syncing the Startup shortcut |
-| `ui/folder_list.py`, `ui/ranking_settings.py` | Folder drops and depth controls, priority rule editors and parsing |
+| `ui/folder_list.py`, `ui/ranking_settings.py` | Folder drops and depth controls; folder priorities with level and boost, the advanced rules' JSON |
 | `ui/updater.py`, `ui/release_updates.py` | Release checks and Git operations, tray notices and update dialogs |
 | `ui/preview.py` | Alt+P's preview: bounded loading of images, PDF pages, Markdown, code colored by Pygments, text and folders off the GUI thread, plugin items' own previews, and its pane |
 | `platform/shell_menu.py` | Explorer's classic context menu for a result, through the shell's COM vtables |
@@ -107,7 +112,8 @@ flowchart TD
 | `ui/plugin_dialogs.py`, `ui/option_editors.py` | The checklist and form a plugin command shows; the option editors forms share with the settings cards |
 | `ui/plugin_sources.py`, `ui/source_settings.py` | Periodic source checks, update notices, installs and activations; the Plugins page: what sources offer, and the sources |
 | `ui/` | Search bar window, result icons and highlighting, settings, exclusion picker and About dialogs, tray, status, search session, index scheduler, release updater, worker delivery |
-| `ui/widgets.py` | The settings look: tinted line icons, animated switches, number fields, cards with setting rows, info dialogs |
+| `ui/widgets.py` | The settings look: animated switches, number fields, choice boxes, cards with setting rows |
+| `ui/line_icons.py`, `ui/file_pickers.py`, `ui/info_dialog.py` | Tinted line icons; file and folder pickers; the dialog behind messages, facts and forms |
 | `ui/bar_placement.py` | The launcher bar's remembered widths and relative position, shared by its menu, the tray and Settings; the window records them when a Windows move or resize loop ends |
 | `ui/dialogs.py` | Modal ownership, hiding the bar for application-wide dialogs, and foreground activation; blocked launcher summons return to the active dialog |
 | `ui/theme.py` | Light and dark colors, the stylesheet built from them, following the Windows color scheme; painters read `colors()` and refresh kept icons on `Theme.changed` |
@@ -132,15 +138,19 @@ manual plugin actions bypass it. Connectivity recovery reschedules enabled plugi
 
 ### Settings page lifecycle
 
-`SettingsDialog` builds General at startup and builds each other page when
-selected. Searching settings explicitly builds all pages to index their labels.
+`SettingsDialog` names the pages as `PageSpec`s; `SettingsNavigation` builds General
+at startup and each other page when selected, an `UnbuiltPage` holding its place
+until then. Searching settings explicitly builds all pages to index their labels
+and the `search_words` their rows declare.
 During plugin discovery the Plugins page shows a loading message. When discovery
-finishes, the dialog inserts the individual plugin pages, shifts the indices of
-already built pages and refreshes any visible settings search without losing edits.
+finishes, the navigation inserts the individual plugin pages and refreshes any
+visible settings search without losing edits.
 Looking up an unknown attribute has no effect on page construction.
 `read_settings()` starts with the saved settings and applies values from built
-pages only. `SettingsEdits` flushes pending edits on close and reports invalid
-fields in the footer. `SettingsChanges` compares saved values to decide which
+pages only. `read_edits()` does the same for each reader of a page on its own, so an
+invalid field holds back only what is read with it; its `FieldNote` says why.
+`SettingsEdits` saves the valid edits, flushes pending ones on close and names
+the problems in the footer. `SettingsChanges` compares saved values to decide which
 listeners and schedules to restart.
 
 ## Windows application host

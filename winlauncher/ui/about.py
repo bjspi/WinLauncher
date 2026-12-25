@@ -14,8 +14,8 @@ from winlauncher import __version__
 from winlauncher.crash_report import LOG_FILE
 from winlauncher.platform.git import checkout_root, current_head, remote_url
 from winlauncher.platform.shell import show_in_folder
+from winlauncher.ui.info_dialog import InfoDialog
 from winlauncher.ui.theme import app_icon
-from winlauncher.ui.widgets import InfoDialog
 
 TAGLINE = "Fast local search for apps, files and folders on Windows."
 ABOUT_WIDTH = 540  # Room for the runtime versions on one line.

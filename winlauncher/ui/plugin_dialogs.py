@@ -17,9 +17,11 @@ from PySide6.QtWidgets import QHeaderView, QLineEdit, QTreeWidget, QTreeWidgetIt
 
 from winlauncher.plugins.api import Choice, OptionValue, PluginOption
 from winlauncher.ui.dialogs import run_modal
+from winlauncher.ui.info_dialog import InfoDialog
+from winlauncher.ui.line_icons import line_icon
 from winlauncher.ui.option_editors import option_editor
 from winlauncher.ui.theme import colors
-from winlauncher.ui.widgets import Card, InfoDialog, line_icon
+from winlauncher.ui.widgets import Card
 
 CHECKLIST_WIDTH = 580
 FORM_WIDTH = 640  # Room for a label and its description beside a text box.

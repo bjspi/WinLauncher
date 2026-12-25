@@ -92,7 +92,7 @@ class BarGeometry(QObject):
         resized = self.bar.width() != start.width()
         if resized:
             bar = self.bar.width() - self._preview_width() - 2 * SHADOW_MARGIN
-            self.bar.placement.remember_width(self.bar.expanded, bar)
+            self.bar.placement.remember_width(bar)
         if resized and self.bar.placement.centered:
             self._place_on(self.bar.screen())
         else:
@@ -105,7 +105,7 @@ class BarGeometry(QObject):
         layout = self.bar.delegate.rows
         limit = (
             EXPANDED_ROWS
-            if self.bar.expanded and not self.bar.explorer_mode
+            if self.bar.placement.expanded and not self.bar.explorer_mode
             else layout.visible_rows
         )
         rows = min(self.bar.results.count(), limit)
@@ -120,11 +120,11 @@ class BarGeometry(QObject):
             self.bar.preview.pane.setFixedHeight(max(self.bar.results.height(), PANE_MIN_HEIGHT))
         below_bar = (
             self.bar.calculation_row,
-            self.bar.empty,
+            self.bar.messages.empty,
             self.bar.results,
             self.bar.detail,
             self.bar.footer,
-            self.bar.activity,
+            self.bar.messages.activity,
         )
         self.bar.divider.setVisible(any(not widget.isHidden() for widget in below_bar))
         if not self._resize_pending:
@@ -143,9 +143,7 @@ class BarGeometry(QObject):
     def bar_width(self) -> int:
         if self.bar.explorer_mode:
             return EXPLORER_WIDTH + 2 * SHADOW_MARGIN
-        return (
-            self.bar.placement.width(self.bar.expanded) + self._preview_width() + 2 * SHADOW_MARGIN
-        )
+        return self.bar.placement.width + self._preview_width() + 2 * SHADOW_MARGIN
 
     def _preview_width(self) -> int:
         """The open preview widens the bar; its remembered width stays without it."""

@@ -96,7 +96,7 @@ class WebsiteUiTest(unittest.TestCase):
         dialog.show_page("Websites")
         editor = dialog.websites
         editor.title.setText("Amazon DE")
-        editor.add_website()
+        editor.add_entry()
         editor.keyword.setText(YOUTUBE.keyword)
         editor.title.setText(YOUTUBE.title)
         editor.url.setText(YOUTUBE.url)
@@ -118,7 +118,12 @@ class WebsiteUiTest(unittest.TestCase):
         dialog.websites.remove_selected()
         self.assertEqual(dialog.read_settings().websites, ())
         self.assertFalse(dialog.websites.remove.isEnabled())
-        dialog.websites.add_website()
+        dialog.websites.undo.click()
+        self.assertEqual(dialog.read_settings().websites, original.websites)
+        self.assertEqual(dialog.websites.title.text(), AMAZON.title)  # Selected again.
+        self.assertTrue(dialog.websites.undo.isHidden())
+        dialog.websites.add_entry()
+        dialog.websites.title.setText("Half")
         with patch("winlauncher.ui.settings_edits.message") as warning:
             dialog.save()
         warning.assert_called_once()

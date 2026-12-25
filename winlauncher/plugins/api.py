@@ -210,6 +210,9 @@ class PluginOption:
     description: str = ""
     bounds: tuple[int, int] | None = None  # For whole numbers.
     multiline: bool = False  # For text options: an editor that preserves line breaks.
+    # Other words that find the option in Settings, also in other languages, such as
+    # ("folder", "Ordner") for an option named Directory. They are never shown.
+    search_words: tuple[str, ...] = ()
 
     def value(self, stored: object) -> OptionValue:
         """`stored` if it is valid for this option, else the default."""
@@ -350,6 +353,7 @@ FEATURES: frozenset[str] = frozenset(
         "action_icons",
         "live_search",
         "command_states",
+        "search_words",
     }
 )
 

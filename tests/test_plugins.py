@@ -315,6 +315,7 @@ class PluginLoaderRobustnessTest(unittest.TestCase):
             ({"options": (PluginOption("a", "A", "", multiline=1),)}, "True or False"),
             ({"options": (PluginOption("a", "A", 1, multiline=True),)}, "text default"),
             ({"options": (PluginOption("a", "A", False, multiline=True),)}, "text default"),
+            ({"options": (PluginOption("a", "A", 1, search_words="b"),)}, "a tuple of words"),
             ({"options": (PluginOption("a", "A", 1), PluginOption("a", "B", 2))}, "twice"),
             ({"literal_terms": [r"TKT-\w*"]}, "tuple of regular expressions"),
             ({"literal_terms": (r"TKT-[",)}, "unterminated character set"),

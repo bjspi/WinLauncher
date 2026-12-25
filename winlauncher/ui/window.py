@@ -6,7 +6,6 @@ Widgets emit intents and never access the catalog.
 from __future__ import annotations
 
 from collections.abc import Callable
-from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, Signal
@@ -15,7 +14,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QFrame,
     QHBoxLayout,
-    QLabel,
     QLayout,
     QLineEdit,
     QListWidget,
@@ -39,11 +37,13 @@ from winlauncher.search.syntax_help import SyntaxTip
 from winlauncher.ui.bar_focus import BarFocus
 from winlauncher.ui.bar_geometry import SHADOW_MARGIN, BarGeometry
 from winlauncher.ui.bar_input import BarInput
+from winlauncher.ui.bar_messages import BarMessages, bar_label
 from winlauncher.ui.bar_placement import MIN_WIDTH, BarPlacement
 from winlauncher.ui.bar_preview import BarPreview
 from winlauncher.ui.bar_widgets import CalculationRow, ElidedLabel, KindFilters
 from winlauncher.ui.commands import command_icon
 from winlauncher.ui.dialogs import blocking_modal, bring_to_front
+from winlauncher.ui.line_icons import line_icon
 from winlauncher.ui.menus import Menu
 from winlauncher.ui.plugins import PluginIcons
 from winlauncher.ui.query_syntax import QuerySyntax
@@ -60,7 +60,6 @@ from winlauncher.ui.result_menu import show_result_menu
 from winlauncher.ui.result_rows import LauncherHit, ResultRow, result_row
 from winlauncher.ui.theme import app_icon, colors, theme
 from winlauncher.ui.website_icons import WebsiteIcons
-from winlauncher.ui.widgets import line_icon
 
 SETTINGS_ICON_SIZE = 20  # With its padding as tall as the logo button beside it.
 PIN_TOOLTIP = "Keep open after opening results (Ctrl+P)"
@@ -69,7 +68,7 @@ SURFACE_RADIUS = 10  # Matches QFrame#surface in the theme.
 
 
 HINT_SPACING = 8  # Between the shortcut hint and the kind filter buttons.
-NO_MATCHES = "No matches. Try a shorter name, another spelling or fewer filters."
+PLACEHOLDER = "Search apps, files and folders · ? for filters"
 
 
 def _paint_soft_shadow(painter: QPainter, surface: QRectF) -> None:
@@ -134,8 +133,6 @@ class LauncherWindow(QWidget):
         self.kind: ItemKind | None = None
         self.filters = KindFilters(self)
         self.filters.chosen.connect(self.set_kind)
-        self.expanded = False
-        self.catalog_count = 0
         self.explorer_mode = False  # Compact bar next to the Explorer window.
         self.explorer_view: tuple[int, int] | None = None
         # Whether `explorer_view` is an Explorer tab or an Open/Save dialog (Quick Switch).
@@ -153,6 +150,7 @@ class LauncherWindow(QWidget):
         self._command_icons: dict[MenuCommand, QIcon] = {}  # Loaded when first shown.
         self.focus_watch = BarFocus(self)
         self.sizing = BarGeometry(self)
+        self.messages = BarMessages(self)
         self.preview = BarPreview(self)
         self.interaction = BarInput(self)
         self._build_frame()
@@ -191,25 +189,19 @@ class LauncherWindow(QWidget):
         self.calculation_row = CalculationRow()
         self.calculation_row.clicked.connect(self.copy_calculation)
         layout.addWidget(self.calculation_row)
-        self.empty = self._label("message")
-        self.empty.linkActivated.connect(self.search_contents)
-        self.content_search: str | None = None  # Offered while no name matches.
-        layout.addWidget(self.empty)
+        layout.addWidget(self.messages.empty)
         self.results_row = QHBoxLayout()
         self.results_row.setSpacing(0)
         self.results_row.addWidget(self._build_results(), 1, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(self.results_row)
-        self.detail = self._label("detail")
-        self.status = self._label("status")
-        self.status.setWordWrap(False)
+        self.detail = bar_label("detail")
         self.hint = ElidedLabel()
         self.hint.setObjectName("hint")
         self.hint.setAccessibleName("Keyboard shortcuts")
         self.hint.hide()
-        self.activity = self._label("activity")
         layout.addWidget(self.detail)
         layout.addWidget(self._build_footer())
-        layout.addWidget(self.activity)
+        layout.addWidget(self.messages.activity)
 
     # Construction -------------------------------------------------------------
 
@@ -219,7 +211,7 @@ class LauncherWindow(QWidget):
         row.setSpacing(8)
         self.query = QLineEdit()
         self.query.setObjectName("query")
-        self.query.setPlaceholderText("Search apps, files, %TEMP% or ~/")
+        self.query.setPlaceholderText(PLACEHOLDER)
         self.query.setAccessibleName("Search query")
         self.query_syntax = QuerySyntax(self.query)
         row.addWidget(self.query, 1)
@@ -274,6 +266,7 @@ class LauncherWindow(QWidget):
         menu.addAction("Refresh catalog").triggered.connect(self.rescan_requested)
         self.expand_action = menu.addAction("Expanded view")
         self.expand_action.setCheckable(True)
+        self.expand_action.setChecked(self.placement.expanded)
         self.expand_action.triggered.connect(self.toggle_expanded)
         self.center_action = menu.addAction("Center search bar")
         self.center_action.setCheckable(True)
@@ -309,19 +302,11 @@ class LauncherWindow(QWidget):
         row = QHBoxLayout(self.footer)
         row.setContentsMargins(22, 2, 14, 2)
         row.setSpacing(4)
-        row.addWidget(self.status)
+        row.addWidget(self.messages.status)
         row.addWidget(self.hint, 1)  # Takes the space left over, right-aligned.
         row.addSpacing(HINT_SPACING)
         self.filters.add_buttons(row, self)
         return self.footer
-
-    @staticmethod
-    def _label(name: str) -> QLabel:
-        label = QLabel()
-        label.setObjectName(name)
-        label.setWordWrap(True)
-        label.hide()
-        return label
 
     def paintEvent(self, event) -> None:
         _paint_soft_shadow(QPainter(self), QRectF(self.surface.geometry()))
@@ -373,7 +358,8 @@ class LauncherWindow(QWidget):
             self.results.setCurrentRow(0)
         if previous is not None or row.calculation is not None:
             self.update_hint()
-            self.empty.setVisible(self.empty.isVisible() and row.calculation is None)
+            empty = self.messages.empty
+            empty.setVisible(empty.isVisible() and row.calculation is None)
             self.sizing.fit_height()
 
     def show_answer(self, text: str, answer: Calculation | None) -> None:
@@ -391,7 +377,7 @@ class LauncherWindow(QWidget):
             return
         QApplication.clipboard().setText(self.calculation_row.calculation.result)
         self.select_calculation(True)
-        self.show_status("Result copied to clipboard")
+        self.messages.show_status("Result copied to clipboard")
 
     def focus_query(self) -> None:
         self.query.setFocus()
@@ -406,9 +392,6 @@ class LauncherWindow(QWidget):
     def selected_hit(self) -> LauncherHit | None:
         row = self.selected_row()
         return row.hit if row else None
-
-    def set_catalog_count(self, count: int) -> None:
-        self.catalog_count = count
 
     def set_results(
         self,
@@ -452,78 +435,18 @@ class LauncherWindow(QWidget):
             ):
                 return
         self.interaction.follow_in_explorer(direct_only=True)
-        self._show_result_summary(len(hits), elapsed_ms, content_search)
+        self.messages.show_summary(len(hits), elapsed_ms, content_search)
 
-    def _show_result_summary(
-        self, count: int, elapsed_ms: float, content_search: str | None
-    ) -> None:
-        # An empty query without history stays a bare search bar.
-        self.content_search = None if count else content_search
-        if self.content_search is None:
-            self.empty.setTextFormat(Qt.TextFormat.PlainText)
-            self.empty.setText(NO_MATCHES)
-        else:
-            self.empty.setTextFormat(Qt.TextFormat.RichText)
-            self.empty.setText(
-                f'No matching names. <a href="contents">Search inside files</a> (Enter):'
-                f" {escape(self.content_search)}"
-            )
-        self.empty.setVisible(
-            not count
-            and bool(self.query.text().strip())
-            and self.calculation_row.calculation is None
-        )
-        noun = "result" if count == 1 else "results"
-        status = f"{count} {noun}  ·  {elapsed_ms:.0f} ms"
-        if not self.explorer_mode:
-            status += f"  ·  {self.catalog_count:,} indexed"
-        self.status.setText(status if count else "")
-        self.status.setVisible(bool(count))
-        self.show_results_area(bool(count))
-
-    def show_searching(self) -> None:
-        """Keep shown results until new ones replace them; clearing them per key flickers.
-
-        Enter still opens a result of the typed query: the search session waits for it.
-        """
-        if self.results.count() == 0:
-            self._show_message("Searching…")
-
-    def show_live_searching(self, label: str) -> None:
-        """A plugin searches by itself, which may take a moment: no older results meanwhile."""
-        self._show_message(f"Searching {label}…")
-
-    def show_loading_plugins(self) -> None:
-        self._show_message("Loading plugins…")
-
-    def show_query_error(self, message: str) -> None:
-        self._show_message(message)
-
-    def show_search_error(self, message: str) -> None:
-        self._show_message(f"The search could not be completed: {message}")
-
-    def set_activity(self, text: str) -> None:
-        """Indexing activity and persistent problems, shown only while there are any."""
-        self.activity.setText(text)
-        self.activity.setVisible(bool(text))
-        self.sizing.fit_height()
-
-    def _show_message(self, message: str) -> None:
+    def clear_results(self) -> None:
         with self.interaction.replacing_results():
             self.results.clear()
         self.interaction.follow_in_explorer(direct_only=True)
-        self.content_search = None
-        self.empty.setTextFormat(Qt.TextFormat.PlainText)
-        self.empty.setText(message)
-        self.empty.show()
-        self.status.hide()
-        self.show_results_area(False)
 
     def show_results_area(self, has_results: bool) -> None:
         self.results.setVisible(has_results)
         self.preview.show_for_results(has_results)
         self.update_hint()  # Reads the list's visibility.
-        self.detail.setVisible(has_results and self.expanded and not self.explorer_mode)
+        self.detail.setVisible(has_results and self.placement.expanded and not self.explorer_mode)
         self.sizing.fit_height()
 
     # Filters and scope ----------------------------------------------------------
@@ -655,7 +578,7 @@ class LauncherWindow(QWidget):
             self.query,
             self.clear_scope,
             self.menu_button,
-            self.empty,
+            self.messages.empty,
             *self.filters.buttons.values(),
         ):
             widget.setProperty("explorer", enabled)
@@ -678,8 +601,8 @@ class LauncherWindow(QWidget):
         self.show_scope(scope)
 
     def toggle_expanded(self, *_checked) -> None:
-        self.expanded = not self.expanded
-        self.expand_action.setChecked(self.expanded)
+        self.placement.remember_expanded(not self.placement.expanded)
+        self.expand_action.setChecked(self.placement.expanded)
         self.sizing.resize_around_center()
         self.update_detail()
         self.show_results_area(self.results.count() > 0)
@@ -695,11 +618,6 @@ class LauncherWindow(QWidget):
 
     # Actions ------------------------------------------------------------------
 
-    def search_contents(self, *_link) -> None:
-        """Replace the query with the offered content search, which runs at once."""
-        if self.content_search is not None:
-            self.query.setText(self.content_search)
-
     def shows_missing(self, hit: LauncherHit) -> bool:
         """Whether `hit` is shown as a file that no longer exists."""
         rows = (
@@ -707,9 +625,6 @@ class LauncherWindow(QWidget):
             for index in range(self.results.count())
         )
         return any(row.missing and row.hit == hit for row in rows)
-
-    def report_missing(self, name: str) -> None:
-        self.show_status(f"{name} no longer exists; WinLauncher refreshes its folder.")
 
     def open_selected(self, *_clicked) -> None:
         self.open_requested.emit(self.selected_hit())
@@ -780,7 +695,7 @@ class LauncherWindow(QWidget):
         if row is None:
             return
         QApplication.clipboard().setText(row.target)
-        self.show_status(f"{row.target_noun} copied to clipboard")
+        self.messages.show_status(f"{row.target_noun} copied to clipboard")
 
     def copy_selected(self, row: ResultRow | None = None, *, cut: bool = False) -> bool:
         """Copy a file, website URL or tool command; only files can be cut.
@@ -796,16 +711,11 @@ class LauncherWindow(QWidget):
             return True
         QApplication.clipboard().setMimeData(transfer_data(row, cut=cut))
         if row.file_hit is None:
-            self.show_status(f"{row.target_noun} copied to clipboard")
+            self.messages.show_status(f"{row.target_noun} copied to clipboard")
         else:
             action = "Cut" if cut else "Copied"
-            self.show_status(f"{action} {row.name}; paste it in Explorer")
+            self.messages.show_status(f"{action} {row.name}; paste it in Explorer")
         return True
-
-    def show_status(self, text: str) -> None:
-        self.status.setText(text)
-        self.status.show()
-        self.sizing.fit_height()
 
     def keyboard_context_menu(self) -> None:
         if item := self.results.currentItem():

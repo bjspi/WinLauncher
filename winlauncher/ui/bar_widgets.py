@@ -16,8 +16,8 @@ from PySide6.QtWidgets import (
 
 from winlauncher.calculator import Calculation, calculate
 from winlauncher.catalog.model import ItemKind
+from winlauncher.ui.line_icons import line_icon
 from winlauncher.ui.theme import colors
-from winlauncher.ui.widgets import line_icon
 
 KIND_ICONS = {ItemKind.FILE: "file", ItemKind.FOLDER: "folder", ItemKind.APP: "apps"}
 
@@ -25,13 +25,16 @@ KIND_ICONS = {ItemKind.FILE: "file", ItemKind.FOLDER: "folder", ItemKind.APP: "a
 class ElidedLabel(QLabel):
     """One right-aligned line that shortens its text with … instead of widening the window.
 
-    It reports no width of its own, so it takes only the space the layout has left.
+    It reports no width of its own, so it takes only the space the layout has left. It
+    keeps that space while hidden: otherwise the buttons beside it would spread over it.
     """
 
     def __init__(self):
         super().__init__()
         self._full_text = ""
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        policy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        policy.setRetainSizeWhenHidden(True)
+        self.setSizePolicy(policy)
         self.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
     def text(self) -> str:

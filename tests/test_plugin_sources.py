@@ -593,8 +593,9 @@ class SourceWatcherTest(unittest.TestCase):
 
 class EntryTilesTest(unittest.TestCase):
     def test_tiles_wrap_into_rows_and_show_every_one_without_scrolling(self):
+        from winlauncher.ui.line_icons import line_icon
         from winlauncher.ui.theme import Appearance, theme
-        from winlauncher.ui.widgets import ENTRY_TILE_MIN_WIDTH, EntryTiles, line_icon
+        from winlauncher.ui.widgets import ENTRY_TILE_MIN_WIDTH, EntryTiles
 
         QApplication.instance() or QApplication([])
         theme().use(Appearance.LIGHT)  # The style sheet gives the grid its frame.
