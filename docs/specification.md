@@ -986,7 +986,9 @@ every enabled plugin with **In every search** on when they consist of words, dat
 filters (`after:`, `before:`, `date:`) and `sort:`, `match:`, `score:` or `low:`,
 and have words or a date filter; type, extension, folder, name, size and content
 filters and a scope ask for files only, and so do website keywords. An item scores the catalog's text match of each term
-against its name, or against a keyword 10 points lower. It adds
+against its name, or against a keyword 10 points lower. A term of three letters or more that
+begins a word of the plugin's label matches like a keyword too, unless the item has a
+`title` of its own or every term does: `telegram anna` finds Anna, `telegram` no chat. It adds
 `12 / (1 + position / 10)` for its position in the plugin's list and the plugin's
 boost. Every term must match, and an excluded term in the name or keywords drops
 the item. Plugin hits join the file hits by score and the result limit applies to

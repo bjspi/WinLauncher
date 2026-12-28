@@ -59,6 +59,21 @@ class PluginRankingTest(unittest.TestCase):
         )
         self.assertEqual([hit.item for hit in listed], [BERND])
 
+    def test_the_shown_label_counts_only_beside_a_word_that_finds_the_item(self):
+        own_title = replace(BERND, title="Bernd, without a label")
+        items = searchable_items([ANNA, own_title, TEAM])
+
+        def found(text: str) -> list[PluginItem]:
+            hits = rank_items("telegram", "Telegram", items, query(text), limit=10)
+            return [hit.item for hit in hits]
+
+        for text in ("telegram anna", "anna telegram", "tele anna"):
+            with self.subTest(text):
+                self.assertEqual(found(text), found("anna"))
+        for text in ("telegram", "tele", "telegram telegram", "tel zzz", "telegram bernd"):
+            with self.subTest(text):
+                self.assertEqual(found(text), [])
+
     def test_earlier_items_win_ties_and_no_terms_keep_the_plugins_order(self):
         first = PluginItem("a", "Max Mustermann")
         second = PluginItem("b", "Max Mustermann ")
@@ -228,9 +243,9 @@ class CandidatePrePassTest(unittest.TestCase):
         """Rank `text`; without the pre-pass every item reaches the matcher."""
         prepared = searchable_items(items)
         if not skip_pre_pass:
-            return rank_items("p", "P", prepared, query(text), limit=50)
-        with patch("winlauncher.plugins.search._candidates", side_effect=lambda items, q, f: items):
-            return rank_items("p", "P", prepared, query(text), limit=50)
+            return rank_items("p", "Plugin", prepared, query(text), limit=50)
+        with patch("winlauncher.plugins.search._candidates", side_effect=lambda items, *_: items):
+            return rank_items("p", "Plugin", prepared, query(text), limit=50)
 
     def test_the_pre_pass_never_changes_a_result(self):
         items = self.items()
@@ -255,6 +270,9 @@ class CandidatePrePassTest(unittest.TestCase):
             "abc",
             "sscd",
             "*code alias",
+            "plugin anna",
+            "code plug",
+            "plugin",
         ]
         queries += ["".join(random.sample(word, len(word))) for word in words[:20]]
         queries += [random.choice(words)[:2] + random.choice("xyz") for _ in range(20)]

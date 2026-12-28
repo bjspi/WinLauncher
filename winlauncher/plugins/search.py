@@ -12,7 +12,7 @@ import heapq
 import re
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import islice
 
@@ -34,6 +34,7 @@ from winlauncher.search.ranking import REASON_SEPARATOR, PriorityBand, SearchHit
 POSITION_BONUS = 12
 POSITION_HALF_VALUE = 10
 KEYWORD_PENALTY = 10  # A match on a keyword, such as a username, below a name match.
+MIN_LABEL_TERM_LENGTH = 3  # Shorter terms begin too many labels, as `te` does Telegram.
 # Typed before a keyword, it asks for that plugin alone: `@tg anna` searches only
 # Telegram, while `tg anna` searches it and the catalog, so a short keyword never
 # stops a file named "tg" from being found.
@@ -239,9 +240,13 @@ def rank_items(
             results = heapq.nsmallest(limit, listed, key=order)
         return [] if cancel is not None and cancel.is_set() else results
     loose = _loose_terms(query, literal)
+    label_form = NameForms(label)
+    label_terms = _label_terms(query, label_form)
     hits = []
-    for entry in _candidates(entries, query, loose):
-        text = _text_relevance(entry, query, loose)
+    for entry in _candidates(entries, query, loose, label_terms):
+        # An item with a title of its own does not show the label.
+        named_by = {} if entry.item.title else dict.fromkeys(label_terms, label_form)
+        text = _text_relevance(entry, query, loose, named_by)
         if text is None:
             continue
         points, reason = text
@@ -306,10 +311,25 @@ def _loose_terms(query: SearchQuery, literal: Sequence[re.Pattern[str]]) -> froz
     )
 
 
+def _label_terms(query: SearchQuery, label: NameForms) -> frozenset[str]:
+    """The terms that name the plugin, as in `telegram anna` for the row `Telegram: Anna`.
+
+    They count only beside a word that finds the item itself: `telegram` alone means
+    the program, not every chat.
+    """
+    terms = frozenset(
+        term
+        for term in query.terms
+        if len(term) >= MIN_LABEL_TERM_LENGTH and any(word.startswith(term) for word in label.words)
+    )
+    return terms if terms < frozenset(query.terms) else frozenset()
+
+
 def _candidates(
     items: Iterable[SearchableItem],
     query: SearchQuery,
     loose: frozenset[str],
+    label_terms: frozenset[str],
 ) -> Iterator[SearchableItem]:
     """The items that can possibly match, decided by one cheap test per term.
 
@@ -322,6 +342,8 @@ def _candidates(
     """
     tests = []
     for term in query.terms:
+        if term in label_terms:
+            continue  # The label may match it, which the item's own text does not tell.
         test = _candidate_test(term, term in loose)
         if test is not None:
             tests.append(test)
@@ -365,14 +387,21 @@ def _candidate_test(term: str, fuzzy: bool) -> Callable[[str], bool] | None:
 
 
 def _text_relevance(
-    entry: SearchableItem, query: SearchQuery, loose: frozenset[str]
+    entry: SearchableItem,
+    query: SearchQuery,
+    loose: frozenset[str],
+    named_by: Mapping[str, NameForms],
 ) -> tuple[float, str] | None:
-    """Every term must match the name or a keyword; terms add up."""
+    """Every term must match the name or a keyword; terms add up.
+
+    `named_by` holds the shown label for the terms it may match, like one more keyword.
+    """
     points, reasons = 0.0, []
     for term in query.terms:
         term_fuzzy = term in loose
         best = None
-        for index, form in enumerate(entry.forms):
+        forms = (*entry.forms, named_by[term]) if term in named_by else entry.forms
+        for index, form in enumerate(forms):
             match = match_term(term, form, None, term_fuzzy)
             if match is None:
                 continue
