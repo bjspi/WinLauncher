@@ -306,6 +306,18 @@ class WindowActionTest(LauncherTest):
                 else:
                     self.assertEqual(received, [first])
 
+    def test_the_bar_fits_results_that_arrive_while_a_resize_is_pending(self):
+        window = self.window
+        window.messages.show_summary(0, 1, None)
+        self.app.processEvents()
+        bare_height = window.height()
+
+        window.messages.set_activity("")  # A folder refresh ends just before the results.
+        self.show_file_result()
+        self.app.processEvents()
+
+        self.assertGreaterEqual(window.height(), bare_height + window.results.height())
+
     def _drag_bar(self, to: QPoint | None = None, width: int | None = None) -> None:
         """What a user's drag or edge resize leaves behind, as seen once they let go."""
         window = self.window

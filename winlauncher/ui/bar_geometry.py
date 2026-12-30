@@ -134,6 +134,9 @@ class BarGeometry(QObject):
 
     def _resize_to_content(self) -> None:
         self._resize_pending = False
+        # Content that changed after the timer started has its layout event still queued
+        # behind it; without this the bar would keep the height from before the change.
+        self.bar.surface.layout().activate()
         height = self.bar.layout().totalHeightForWidth(self.bar.width())
         self.bar.resize(self.bar.width(), height if height > 0 else self.bar.sizeHint().height())
         if self._bottom_anchor is not None:
