@@ -22,6 +22,9 @@ class TaskCategory(StrEnum):
     SEARCH = "search"
     # Searches in one folder: a slow directory listing must not delay catalog queries.
     EXPLORER = "explorer"
+    # Reading below a folder the catalog holds nothing of: it takes seconds, so searches
+    # there rank what it has found meanwhile. An abandoned walk may still hold a worker.
+    WALK = "walk"
     # Direct path navigation: a slow network share must never delay catalog searches.
     NAVIGATION = "navigation"
     PREFETCH = "prefetch"  # Results computed ahead of time, such as the start list.
@@ -48,6 +51,7 @@ class TaskCategory(StrEnum):
 _POOL_SIZES = {
     TaskCategory.SEARCH: 2,
     TaskCategory.EXPLORER: 2,
+    TaskCategory.WALK: 2,
     TaskCategory.NAVIGATION: 2,
     TaskCategory.PREFETCH: 1,
     TaskCategory.INDEX: 1,
@@ -108,13 +112,17 @@ class WorkerPool:
 
     def _work(self) -> None:
         while (job := self._jobs.get()) is not None:
-            future, work = job
-            if not future.set_running_or_notify_cancel():
-                continue
-            try:
-                future.set_result(work())
-            except BaseException as error:  # noqa: BLE001 - belongs to the future, not here.
-                future.set_exception(error)
+            _run_job(*job)
+            del job  # An idle worker must not keep what its last job refers to.
+
+
+def _run_job(future: Future, work: Callable[[], Any]) -> None:
+    if not future.set_running_or_notify_cancel():
+        return
+    try:
+        future.set_result(work())
+    except BaseException as error:  # noqa: BLE001 - belongs to the future, not here.
+        future.set_exception(error)
 
 
 class BackgroundTasks(QObject):

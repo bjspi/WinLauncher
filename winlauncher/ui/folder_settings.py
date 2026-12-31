@@ -14,6 +14,8 @@ from winlauncher.platform.windows_tools import display_languages
 from winlauncher.plugins.api import Choice
 from winlauncher.settings import (
     CONTENT_SEARCH_THREADS_RANGE,
+    ON_DEMAND_MAX_ENTRIES_RANGE,
+    ON_DEMAND_MAX_SECONDS_RANGE,
     RESCAN_RANGE_SECONDS,
     Settings,
     WindowsSettingsDetail,
@@ -37,6 +39,7 @@ WINDOWS_SETTINGS_DETAIL_CHOICES = (
 )
 SECONDS_PER_MINUTE = 60
 RESCAN_RANGE_MINUTES = (1, RESCAN_RANGE_SECONDS[1] // SECONDS_PER_MINUTE)
+ON_DEMAND_ENTRIES_STEP = 10_000
 
 
 def _minutes(seconds: int) -> int:
@@ -67,6 +70,8 @@ class FolderPage:
             self._windows_card(settings),
             section_title("Catalog"),
             self._catalog_card(settings),
+            section_title("On-demand search"),
+            self._on_demand_card(settings),
         ]
 
     def _folders_card(self, settings: Settings) -> Card:
@@ -184,6 +189,60 @@ class FolderPage:
         )
         return card
 
+    def _on_demand_card(self, settings: Settings) -> Card:
+        self.on_demand = ToggleSwitch(
+            "Search excluded and unindexed folders on demand", checked=settings.on_demand_search
+        )
+        self.on_demand_keep = ToggleSwitch(
+            "Keep on-demand results in memory", checked=settings.on_demand_keep
+        )
+        self.on_demand_entries = number_field(
+            "Entries after which an on-demand search stops",
+            ON_DEMAND_MAX_ENTRIES_RANGE,
+            settings.on_demand_max_entries,
+            "entries",
+            step=ON_DEMAND_ENTRIES_STEP,
+        )
+        self.on_demand_seconds = number_field(
+            "Seconds after which an on-demand search stops",
+            ON_DEMAND_MAX_SECONDS_RANGE,
+            settings.on_demand_max_seconds,
+            "seconds",
+        )
+        for control in (self.on_demand_keep, self.on_demand_entries, self.on_demand_seconds):
+            control.setEnabled(settings.on_demand_search)
+            self.on_demand.toggled.connect(control.setEnabled)
+        excluded = ("nobackup", "slow", "langsam", "ausgeschlossen", "Unterordner")
+        card = Card()
+        card.add_row(
+            "Search excluded folders on demand",
+            "Tab on a folder that is excluded or not indexed, or in:, also reads its "
+            "subfolders, which takes a few seconds. Off: only the folder's own entries.",
+            self.on_demand,
+            search_words=("live", *excluded),
+        )
+        card.add_row(
+            "Keep results in memory",
+            "The next search in the folder shows them at once and reads it again meanwhile. "
+            "Off: they are dropped when the bar closes.",
+            self.on_demand_keep,
+            search_words=("ram", "cache", "Speicher", "Arbeitsspeicher", "behalten", *excluded),
+        )
+        card.add_row(
+            "Stop after entries",
+            "100,000 entries take 50 to 100 MB of memory and lengthen each search there by "
+            "about 0.2 s.",
+            with_unit(self.on_demand_entries, ""),
+            search_words=("limit", "maximum", "Grenze", "Einträge", "Dateien", *excluded),
+        )
+        card.add_row(
+            "Stop after seconds",
+            "Whichever limit comes first ends the reading; the bar then says so.",
+            with_unit(self.on_demand_seconds, "s"),
+            search_words=("limit", "timeout", "Grenze", "Dauer", "Zeitlimit", *excluded),
+        )
+        return card
+
     def read(self, settings: Settings) -> Settings:
         return replace(
             settings,
@@ -196,6 +255,10 @@ class FolderPage:
             windows_settings_detail=self.windows_settings_detail.currentData(),
             rescan_seconds=self._rescan_seconds(settings.rescan_seconds),
             content_search_threads=self.content_threads.value(),
+            on_demand_search=self.on_demand.isChecked(),
+            on_demand_keep=self.on_demand_keep.isChecked(),
+            on_demand_max_entries=self.on_demand_entries.value(),
+            on_demand_max_seconds=self.on_demand_seconds.value(),
         )
 
     def _rescan_seconds(self, saved: int) -> int:

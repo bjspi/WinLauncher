@@ -1,8 +1,8 @@
-"""Searches that see one folder's own entries but nothing in its subfolders.
+"""Folder searches for whose subfolders the catalog has no answer.
 
 A folder the user names is read live where the catalog cannot answer for it, so it
-shows its entries even if it is excluded. Matches from its subfolders come from the
-catalog alone. The bar says when there cannot be any.
+shows its entries even if it is excluded. Its subfolders are then either left out,
+which the bar says, or read on demand (`search/on_demand.py`).
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from winlauncher.catalog.store import CatalogStore
 
 
 class FolderOnlyReason(Enum):
-    """Why a search leaves out the subfolders of its folder."""
+    """Why the catalog adds nothing from the subfolders of the searched folder."""
 
     EXCLUDED = "excluded"  # Exclusions keep the folder's contents out of the catalog.
     NOT_INDEXED = "not indexed"  # Outside the search folders, or deeper than they go.
@@ -25,7 +25,7 @@ class FolderOnlyReason(Enum):
 
 @dataclass(frozen=True, slots=True)
 class FolderOnly:
-    """A search that only sees the direct entries of `folder`."""
+    """The catalog adds nothing to the direct entries of `folder`."""
 
     folder: Path
     reason: FolderOnlyReason
@@ -38,7 +38,7 @@ class FolderOnly:
 def folder_only(
     folder: Path, exclusions: ExclusionPolicy, store: CatalogStore, *, typed_path: bool = False
 ) -> FolderOnly | None:
-    """Why a search in `folder` leaves out its subfolders, or None if it includes them.
+    """Why the catalog adds nothing from the subfolders of `folder`, or None if it does.
 
     Probes marker files, so it runs on a worker, once the drive is known to answer.
     """

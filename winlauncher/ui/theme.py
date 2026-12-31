@@ -273,12 +273,14 @@ QLabel#message[explorer="true"] { font-size: 8pt; padding: 8px 10px; }
 QLabel#detail { color: $muted; font-size: 9pt; padding: 6px 22px 0 22px; }
 QLabel#previewFacts { color: $muted; font-size: 9pt; }
 QLabel#previewPicture { background: transparent; border: 1px solid $field_border; border-radius: 6px; color: $muted; padding: 12px; }
-QLabel#status { color: $status; font-size: 8pt; padding: 0; }
+QLabel#status { color: $status; font-size: 8pt; padding: 0 8px 0 0; }
 QLabel#hint { color: $hint; font-size: 8pt; padding: 0; }
+QLabel#onDemand { color: $warning; font-size: 8pt; padding: 0; }
 QLabel#activity { color: $warning; font-size: 8pt; padding: 4px 22px 0 22px; }
 QLabel#muted { color: $subtle; font-size: 9pt; }
 QLineEdit { background: $field; border: 1px solid $field_border; border-radius: 6px; padding: 5px 8px; selection-background-color: $text_selection; selection-color: $text; }
 QLineEdit:focus { border-color: $accent; }
+QLineEdit:disabled { color: $disabled; }
 QPlainTextEdit, QListWidget { background: $field; border: 1px solid $field_border; border-radius: 6px; padding: 4px; selection-background-color: $chosen; selection-color: $text; }
 QPlainTextEdit:focus, QListWidget:focus { border-color: $accent; }
 QTextBrowser#previewDocument { background: $field; border: 1px solid $field_border; border-radius: 6px; padding: 4px; }

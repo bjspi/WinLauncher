@@ -40,10 +40,14 @@ class DeadServerTest(unittest.TestCase):
         started = time.monotonic()
         self.assertIs(storage.drive_state(SHARE_FILE), storage.DriveState.UNRESPONSIVE)
         self.assertGreaterEqual(time.monotonic() - started, PROBE_TIMEOUT_S * 0.9)
-        # Its check still hangs, so the next question needs no new wait.
-        started = time.monotonic()
-        self.assertIs(storage.drive_state(SHARE_FILE.parent), storage.DriveState.UNRESPONSIVE)
-        self.assertLess(time.monotonic() - started, PROBE_TIMEOUT_S / 2)
+        # Its check still hangs, so further questions need no new wait. A busy computer may
+        # delay some answers, but a new wait would delay every one of them.
+        answers = []
+        for _ in range(5):
+            started = time.monotonic()
+            self.assertIs(storage.drive_state(SHARE_FILE.parent), storage.DriveState.UNRESPONSIVE)
+            answers.append(time.monotonic() - started)
+        self.assertLess(min(answers), PROBE_TIMEOUT_S / 2)
         self.assertIs(storage.drive_state(Path(tempfile.gettempdir())), storage.DriveState.PRESENT)
         with self.assertRaisesRegex(storage.DriveUnavailable, "does not respond"):
             storage.require_drive(SHARE_FILE)

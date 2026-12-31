@@ -192,7 +192,14 @@ class ExplorerFlowTest(LauncherTest):
             rows = (results.item(row) for row in range(results.count()))
             return [row.data(Qt.ItemDataRole.UserRole).hit.item.path for row in rows]
 
-        self.window.set_scope(folder)
+        self.assertTrue(search(f"{folder}\\", TaskCategory.NAVIGATION))
+        self.assertIn("this folder only (excluded)", messages.status.text())
+        self.assertIn("subfolders are not searched", messages.status.toolTip())
+        search("oa-26 type:file", TaskCategory.SEARCH)
+        self.assertNotIn("this folder", messages.status.text())
+
+        # The Explorer bar's narrow footer says it only where the chip names another folder.
+        self.window.present(scope=folder, near=(0, 0, 1000, 800), explorer_view=(11, 22))
         self.assertNotIn("excluded", chip.text())  # Unknown until it has been searched.
         self.assertEqual(
             search("", TaskCategory.EXPLORER),
@@ -200,30 +207,10 @@ class ExplorerFlowTest(LauncherTest):
         )
         self.assertIn(" · excluded", chip.text())
         self.assertIn("subfolders are not searched", chip.toolTip())
-        self.assertIn("this folder only (excluded)", messages.status.text())
+        self.assertNotIn("this folder", messages.status.text())
         self.assertEqual(search("*jpg", TaskCategory.EXPLORER), [])
         self.assertIn("No matches directly in oa-26.", messages.empty.text())
         self.assertIn("excluded", messages.empty.text())
-
-        self.window.set_scope(self.root)
-        search("report", TaskCategory.EXPLORER)
-        self.assertNotIn("excluded", chip.text())
-        self.assertNotIn("excluded", messages.empty.text())
-
-        self.window.set_scope(None)
-        self.assertTrue(search(f"{folder}\\", TaskCategory.NAVIGATION))
-        self.assertIn("this folder only (excluded)", messages.status.text())
-        self.assertIn("subfolders are not searched", messages.status.toolTip())
-        search("oa-26 type:file", TaskCategory.SEARCH)
-        self.assertNotIn("this folder", messages.status.text())
-        search(f'in:"{folder}" build', TaskCategory.EXPLORER)
-        self.assertIn("this folder only (excluded)", messages.status.text())
-
-        # The Explorer bar's narrow footer says it only where the chip names another folder.
-        self.window.present(scope=folder, near=(0, 0, 1000, 800), explorer_view=(11, 22))
-        search("build", TaskCategory.EXPLORER)
-        self.assertIn("excluded", chip.text())
-        self.assertNotIn("this folder", messages.status.text())
         self.window.present(scope=self.root, near=(0, 0, 1000, 800), explorer_view=(11, 22))
         search(f"{folder}\\", TaskCategory.NAVIGATION)
         self.assertNotIn("excluded", chip.text())

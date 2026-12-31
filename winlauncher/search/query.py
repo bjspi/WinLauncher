@@ -99,6 +99,11 @@ class SearchQuery:
         return replace(self, kind=None) == _DEFAULT_QUERY
 
     @property
+    def browses_folder(self) -> bool:
+        """The scope chip alone, without text or filters: shows what is in its folder."""
+        return self.explorer and replace(self, scope=None, explorer=False) == _DEFAULT_QUERY
+
+    @property
     def uses_fuzzy_pass(self) -> bool:
         """Fuzzy and abbreviation matches need two characters; shorter text skips that pass."""
         if self.match_mode != MatchMode.FUZZY:

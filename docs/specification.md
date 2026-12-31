@@ -192,12 +192,13 @@ excluded path (`ExclusionPolicy.allows_listed`). Ignored and low priorities appl
 everywhere. `in:` stays a filter over the catalog, with its learned order and priority
 classes, so in an indexed folder it finds what the catalog holds; if the folder is
 excluded or the catalog holds nothing below it, `in:` reads it live like the others.
-Subfolders are searched through the catalog alone, so an excluded folder, or one the
-catalog holds nothing of, yields only its own entries (`search/folder_only.py`). The bar
-says so:
+The scope chip of an excluded folder is amber and reads `in project · excluded`; its
+tooltip gives the reason.
 
-- the scope chip of an excluded folder is amber and reads `in project · excluded`; its
-  tooltip gives the reason;
+For subfolders the catalog cannot answer (`search/folder_only.py`), a typed path and the
+Explorer bar leave them out, while the launcher's chip and `in:` read them on demand (see
+below). Where they are left out, the bar says so:
+
 - the launcher's footer reads "this folder only", or "this folder only (excluded)",
   instead of the number of indexed entries, with the reason as its tooltip; the Explorer
   bar's narrow footer does so only if its chip names another folder;
@@ -210,6 +211,53 @@ entries below the folder, the explanation points to `in:`. A folder that cannot 
 (access denied) and a drive that is not connected or does not answer are reported as
 errors, never as "no matches"; `in:` still finds the catalog entries of a disconnected
 drive.
+
+**On-demand search.** When the launcher searches with the chip or `in:` in a folder that
+is excluded, or below which the catalog holds nothing, it reads the subfolders once in
+the background (`search/on_demand.py`), the nearest levels first. The direct entries show
+at once; the query runs again as more is found, resting three times as long as the last
+pass took, and once more at the end. While better matches arrive, the first row stays
+selected until the user selects another. Enter before anything was found opens the first
+hit that arrives, unless the text changes or the bar closes first. The folder is read
+again when the bar opens anew or the search comes back to it; later changes in the
+subfolders are not seen until then. Nothing enters the catalog: a result
+that has vanished meanwhile is reported without rescanning its folder.
+
+- What excludes the folder itself or one above it does not count, since the user asked
+  for it. Below it the catalog's rules apply: excluded names and paths, the contents of
+  marked folders, ignored priorities, links and offline folders are left out. A marked
+  folder itself shows even without `keep_marked_folders`, as in every live listing, so
+  Tab can go on inside it.
+- It ends after 200,000 entries, excluded ones included, or 15 seconds, or the limits
+  set under Settings → Search folders → On-demand search: **Stop after entries**
+  (`on_demand_max_entries`, 10,000–1,000,000) and **Stop after seconds**
+  (`on_demand_max_seconds`, 5–120). 100,000 entries take 50 to 100 MB of memory and
+  lengthen each search by about 0.2 s. The time is
+  checked between entries, so a drive that hangs can hold it longer; nothing else waits
+  for it.
+- Subfolders on network drives are read only with **Subfolders on network drives** on
+  (`explorer_scan_network`); otherwise the folder alone is searched, as described above.
+- An amber note in the footer replaces the search time: "Slow on-demand search · 23,000
+  scanned…", then "On-demand search · 68,464 scanned", or "stopped at 200,000" and
+  "stopped at 187,654 (15 s)" at a limit. Its tooltip gives the reason and, at a limit,
+  the way on: Tab into a subfolder.
+- Without a match the bar says "Nothing found in project or its subfolders yet. Still
+  searching…" until the reading ends, and offers "Search inside files" only then.
+- `contains:` reads files, so it does not run again before the reading ends.
+- Without text or a filter the chip lists only the folder's own entries, as its typed
+  path does. `in:` alone lists the subfolders' entries too, like in an indexed folder.
+- **Search excluded folders on demand** (`on_demand_search`, on by default) turns it off;
+  then the folder alone is searched, as described above.
+- **Keep results in memory** (`on_demand_keep`, on by default) keeps finished readings
+  after the bar closed; without it they are dropped then. The next search in the folder
+  shows them at once, with "On-demand search · 67,042 kept, updating…" in the footer,
+  while the folder is read again; the new reading then replaces them. One that is cut
+  short by closing the bar changes nothing. `contains:` waits for the new reading, so it
+  opens no file in a folder excluded meanwhile. All kept folders together hold at most as
+  many entries as one search may read; the oldest go first. Changed settings and quitting
+  WinLauncher drop them all; nothing is written to disk.
+- The search is offered to the launcher alone: an Explorer or file dialog bar that takes
+  over the window drops what was read.
 
 ## Query language
 
@@ -246,7 +294,7 @@ extensions and exclusions ignore accents.
 | `*.json`, `report?.json`, `report[0-9].json` | Whole-filename fnmatch patterns, including the extension |
 | `type:file`, `type:folder`, `type:dir`, `type:app` | Restrict item kind; overrides the UI kind button. `t:` is shorthand for `type:` |
 | `ext:pdf,txt`, `ext:pdf;txt`, `ext:(jpg,png)`, `ext:doc*` | Any listed extension/fnmatch pattern, case-insensitive, optional leading dots and list parentheses; `,` and `;` separate |
-| `in:"D:\Work Projects"` | Restrict to descendants of this absolute folder; its direct entries only, read live, if the catalog holds nothing below it or it is excluded |
+| `in:"D:\Work Projects"` | Restrict to descendants of this absolute folder; read live and on demand if it is excluded or the catalog holds nothing below it (see Exclusions) |
 | `report D:\Work\`, `"D:\Work Projects\" report` | An absolute folder token ending with a separator acts as `in:` within a search; a leading unquoted absolute path navigates directly |
 | `path:projects/reports` | Match parent folder components in that order; intervening components allowed |
 | `reports\ 2024`, `work\client\ proposal` | A relative token ending with `\` or `/` acts as `path:` |
@@ -680,8 +728,8 @@ direct navigation) makes that folder the scope chip and clears the query; the
 footer hint says so for folder rows. A search within the chip works like the
 Explorer bar's: live direct entries first, then catalog matches from subfolders,
 with locations relative to the folder, so a folder outside the indexed roots or an
-excluded one still lists its own entries, the same ones as its typed path (see
-Exclusions). Shift+Tab moves the chip to the parent folder, and
+excluded one still lists its own entries, the same ones as its typed path, and its
+subfolders are searched on demand (see Exclusions). Shift+Tab moves the chip to the parent folder, and
 Backspace in the empty field or a click on the chip removes it. On other rows and
 without a chip, these keys keep their usual meaning. The Explorer bar's chip is its
 Explorer folder: Tab on a folder row searches inside that folder the same way, Tab

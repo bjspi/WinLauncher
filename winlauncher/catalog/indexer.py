@@ -57,7 +57,7 @@ logger = logging.getLogger(__name__)
 ProgressCallback = Callable[[int], None]
 
 
-def _is_link_or_offline(info: os.stat_result, directory: bool) -> bool:
+def is_link_or_offline(info: os.stat_result, directory: bool) -> bool:
     if stat.S_ISLNK(info.st_mode):
         return True
     if getattr(info, "st_reparse_tag", 0) in (IO_REPARSE_TAG_MOUNT_POINT, IO_REPARSE_TAG_SYMLINK):
@@ -98,7 +98,7 @@ class _EntryRules:
 
     def entry_item(self, path: Path, info: os.stat_result, directory: bool) -> CatalogItem | None:
         """The caller has checked file patterns and the parent folder already."""
-        if _is_link_or_offline(info, directory):
+        if is_link_or_offline(info, directory):
             return None
         if directory and not self.exclusions.allows(path, directory=True):
             return None
@@ -140,7 +140,7 @@ class _EntryRules:
         info = long_paths.stat(folder) if explicit_root else long_paths.lstat(folder)
         if not stat.S_ISDIR(info.st_mode):
             return False
-        if not explicit_root and _is_link_or_offline(info, directory=True):
+        if not explicit_root and is_link_or_offline(info, directory=True):
             return False
         if not self.exclusions.allows(folder, directory=True):
             return False
@@ -224,11 +224,12 @@ class _ScanOutcome:
         return ScanReport(entries, self.skipped, tuple(self.errors), elapsed, cancelled)
 
 
-class _ScanPacer:
+class ScanPacer:
     """Give other work CPU time without adding pauses to an already slow listing."""
 
-    def __init__(self, cancel: threading.Event):
+    def __init__(self, cancel: threading.Event, cpu_share: float = FULL_SCAN_CPU_SHARE):
         self.cancel = cancel
+        self.cpu_share = cpu_share
         self._started = time.perf_counter()
         self._cpu = time.thread_time()
 
@@ -239,7 +240,7 @@ class _ScanPacer:
         if elapsed < CPU_SAMPLE_SECONDS:
             return now
         cpu = time.thread_time()
-        delay = (cpu - self._cpu) / FULL_SCAN_CPU_SHARE - elapsed
+        delay = (cpu - self._cpu) / self.cpu_share - elapsed
         if delay > 0:
             self.cancel.wait(min(delay, CPU_SAMPLE_SECONDS))
             now = time.perf_counter()
@@ -266,7 +267,7 @@ class _ScanSession:
         *,
         entry_limit: int | None = None,
         progress: ProgressCallback | None = None,
-        pacer: _ScanPacer | None = None,
+        pacer: ScanPacer | None = None,
     ):
         self.rules = _EntryRules(settings)
         self.rows = rows
@@ -549,7 +550,7 @@ class CatalogIndexer:
         with self.store.snapshot() as connection:
             rows = _StagedRows(self.store, connection)
             session = _ScanSession(
-                settings, rows, cancel, nested, progress=progress, pacer=_ScanPacer(cancel)
+                settings, rows, cancel, nested, progress=progress, pacer=ScanPacer(cancel)
             )
             for source in sources:
                 if session.cancelled:

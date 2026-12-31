@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, Qt
 from PySide6.QtWidgets import QLabel
 
 from winlauncher.search.folder_only import FolderOnly, FolderOnlyReason
+from winlauncher.search.on_demand import FolderWalk, WalkProgress, WalkState
 
 if TYPE_CHECKING:
     from winlauncher.ui.window import LauncherWindow
@@ -16,8 +17,11 @@ if TYPE_CHECKING:
 NO_MATCHES = "No matches. Try a shorter name, another spelling or fewer filters."
 
 
-def folder_only_explanation(only: FolderOnly) -> str:
-    """Why the search leaves out the subfolders of its folder, and what to do about it."""
+def subfolder_explanation(only: FolderOnly, *, on_demand: bool) -> str:
+    """Why the subfolders of the searched folder are left out, or searched on demand."""
+    if on_demand:
+        why = "The folder is excluded" if only.excluded else "Nothing below this folder is indexed"
+        return f"{why}, so its subfolders are read on demand, which is slower."
     match only.reason:
         case FolderOnlyReason.EXCLUDED:
             return "The folder is excluded, so its subfolders are not searched."
@@ -25,6 +29,22 @@ def folder_only_explanation(only: FolderOnly) -> str:
             return "Nothing below this folder is indexed."
         case FolderOnlyReason.TYPED_PATH:
             return f'A typed path lists one folder. in:"{only.folder}" adds indexed subfolders.'
+
+
+def walk_status(progress: WalkProgress, max_seconds: int) -> str:
+    """How far the on-demand search got, for the footer."""
+    scanned = f"{progress.scanned:,}"
+    match progress.state:
+        case WalkState.READING:
+            return f"Slow on-demand search  ·  {scanned} scanned…"
+        case WalkState.UPDATING:
+            return f"On-demand search  ·  {progress.found:,} kept, updating…"
+        case WalkState.COMPLETE:
+            return f"On-demand search  ·  {scanned} scanned"
+        case WalkState.ENTRY_LIMIT:
+            return f"On-demand search  ·  stopped at {scanned}"
+        case WalkState.TIME_LIMIT:
+            return f"On-demand search  ·  stopped at {scanned} ({max_seconds} s)"
 
 
 def bar_label(name: str) -> QLabel:
@@ -48,6 +68,8 @@ class BarMessages(QObject):
         self.empty.linkActivated.connect(self.search_contents)
         self.status = bar_label("status")
         self.status.setWordWrap(False)
+        self.on_demand = bar_label("onDemand")
+        self.on_demand.setWordWrap(False)
         self.activity = bar_label("activity")
 
     def show_searching(self) -> None:
@@ -84,8 +106,8 @@ class BarMessages(QObject):
         Both say so if the search left out its folder's subfolders.
         """
         self.content_search = None if count else content_search
-        only = self.bar.folder_only
-        self._say_no_matches(only)
+        only, walk = self.bar.folder_only, self.bar.walk
+        self._say_no_matches(only, walk)
         # An empty query without history stays a bare search bar.
         self.empty.setVisible(
             not count
@@ -93,27 +115,34 @@ class BarMessages(QObject):
             and self.bar.calculation_row.calculation is None
         )
         noun = "result" if count == 1 else "results"
-        status = f"{count} {noun}  ·  {elapsed_ms:.0f} ms"
-        if searched := self._searched(only):
-            status += f"  ·  {searched}"
+        status = f"{count} {noun}"
+        # An on-demand search tells beside it what it covers (`show_walk`), and its time
+        # is that of the reading, not of this pass.
+        if walk is None:
+            status += f"  ·  {elapsed_ms:.0f} ms"
+            if searched := self._searched(only):
+                status += f"  ·  {searched}"
         self.status.setText(status if count else "")
-        self.status.setToolTip(folder_only_explanation(only) if only is not None else "")
+        left_out = only is not None and walk is None
+        self.status.setToolTip(subfolder_explanation(only, on_demand=False) if left_out else "")
         self.status.setVisible(bool(count))
         self.bar.show_results_area(bool(count))
 
-    def _say_no_matches(self, only: FolderOnly | None) -> None:
-        place = f" directly in {only.folder.name or only.folder}" if only is not None else ""
-        reason = folder_only_explanation(only) if only is not None else ""
+    def _say_no_matches(self, only: FolderOnly | None, walk: WalkProgress | None) -> None:
+        place, note = _searched_place(only, walk) if only is not None else ("", "")
         if self.content_search is not None:
             self.empty.setTextFormat(Qt.TextFormat.RichText)
             offer = (
                 f'No matching names{escape(place)}. <a href="contents">Search inside files</a>'
                 f" (Enter): {escape(self.content_search)}"
             )
-            self.empty.setText(f"{offer}<br>{escape(reason)}" if reason else offer)
+            self.empty.setText(f"{offer}<br>{escape(note)}" if note else offer)
             return
         self.empty.setTextFormat(Qt.TextFormat.PlainText)
-        self.empty.setText(f"No matches{place}. {reason}" if reason else NO_MATCHES)
+        if walk is not None and walk.reading:
+            self.empty.setText(f"Nothing found{place} yet. Still searching…")
+        else:
+            self.empty.setText(f"No matches{place}. {note}".rstrip() if place else NO_MATCHES)
 
     def _searched(self, only: FolderOnly | None) -> str:
         """What the results come from: the whole catalog or a single folder.
@@ -126,6 +155,15 @@ class BarMessages(QObject):
             return f"{self.catalog_count:,} indexed"
         return "this folder only (excluded)" if only.excluded else "this folder only"
 
+    def show_walk(self, walk: FolderWalk | None) -> None:
+        """How far the on-demand search below the folder got, or None without one."""
+        if walk is not None:
+            progress = walk.progress
+            self.on_demand.setText(walk_status(progress, walk.max_seconds))
+            explanation = subfolder_explanation(walk.only, on_demand=True)
+            self.on_demand.setToolTip(f"{explanation} {_unread_part(progress)}".rstrip())
+        self.on_demand.setVisible(walk is not None)
+
     def search_contents(self, *_link) -> None:
         """Replace the query with the offered content search, which runs at once."""
         if self.content_search is not None:
@@ -136,11 +174,27 @@ class BarMessages(QObject):
         self.status.show()
         self.bar.sizing.fit_height()
 
-    def report_missing(self, name: str) -> None:
-        self.show_status(f"{name} no longer exists; WinLauncher refreshes its folder.")
+    def report_missing(self, name: str, *, refreshing: bool) -> None:
+        note = "; WinLauncher refreshes its folder" if refreshing else ""
+        self.show_status(f"{name} no longer exists{note}.")
 
     def set_activity(self, text: str) -> None:
         """Indexing activity and persistent problems, shown only while there are any."""
         self.activity.setText(text)
         self.activity.setVisible(bool(text))
         self.bar.sizing.fit_height()
+
+
+def _searched_place(only: FolderOnly, walk: WalkProgress | None) -> tuple[str, str]:
+    """Where a search in one folder looked, and what it left out."""
+    name = only.folder.name or str(only.folder)
+    if walk is None:
+        return f" directly in {name}", subfolder_explanation(only, on_demand=False)
+    return f" in {name} or its subfolders", _unread_part(walk)
+
+
+def _unread_part(walk: WalkProgress) -> str:
+    """What an on-demand search that hit a limit left unread, and how to search it."""
+    if walk.state not in (WalkState.ENTRY_LIMIT, WalkState.TIME_LIMIT):
+        return ""
+    return f"Only the first {walk.scanned:,} entries were read; Tab into a subfolder for the rest."

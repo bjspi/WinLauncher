@@ -43,6 +43,12 @@ RESCAN_RANGE_SECONDS = (30, 86400)
 RESULT_LIMIT_RANGE = (10, 200)
 DEFAULT_CONTENT_SEARCH_THREADS = 4
 CONTENT_SEARCH_THREADS_RANGE = (1, 16)
+# How much an on-demand search reads (`search.on_demand`). 100,000 entries take 50-100 MB
+# and lengthen each search by about 0.2 s.
+DEFAULT_ON_DEMAND_MAX_ENTRIES = 200_000
+ON_DEMAND_MAX_ENTRIES_RANGE = (10_000, 1_000_000)
+DEFAULT_ON_DEMAND_MAX_SECONDS = 15
+ON_DEMAND_MAX_SECONDS_RANGE = (5, 120)
 BOOST_RANGE = (-100, 100)
 # How long one plugin may rank its items in an ordinary search (`plugins.budget`);
 # 0 turns the limit off. The catalog search itself takes 10-30 ms.
@@ -199,6 +205,12 @@ class Settings:
     rescan_seconds: int = 1800
     max_results: int = 60
     content_search_threads: int = DEFAULT_CONTENT_SEARCH_THREADS
+    # Searches in an excluded or unindexed folder read its subfolders on demand.
+    on_demand_search: bool = True
+    # Keep what they read in memory after the bar closed, for the next search there.
+    on_demand_keep: bool = True
+    on_demand_max_entries: int = DEFAULT_ON_DEMAND_MAX_ENTRIES
+    on_demand_max_seconds: int = DEFAULT_ON_DEMAND_MAX_SECONDS
     websites: tuple[WebsiteShortcut, ...] = DEFAULT_WEBSITES
     # Own entries in the result context menu, in menu order.
     menu_commands: tuple[MenuCommand, ...] = DEFAULT_MENU_COMMANDS
@@ -285,6 +297,16 @@ class Settings:
             self.content_search_threads,
             CONTENT_SEARCH_THREADS_RANGE,
             "Content search threads must be between {low} and {high}.",
+        )
+        _require_range(
+            self.on_demand_max_entries,
+            ON_DEMAND_MAX_ENTRIES_RANGE,
+            "The on-demand search must stop after {low} to {high} entries.",
+        )
+        _require_range(
+            self.on_demand_max_seconds,
+            ON_DEMAND_MAX_SECONDS_RANGE,
+            "The on-demand search must stop after {low} to {high} seconds.",
         )
         _require_range(
             self.double_ctrl_ms,

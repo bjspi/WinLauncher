@@ -32,6 +32,7 @@ from winlauncher.catalog.store import CatalogStore
 from winlauncher.search.candidates import (
     CANCEL_CHECK_INSTRUCTIONS,
     Candidate,
+    CandidateRow,
     candidate_from_row,
     candidate_sql,
 )
@@ -250,16 +251,15 @@ def rank_with_native(
     *,
     cancel: threading.Event | None = None,
     content_search_threads: int = DEFAULT_CONTENT_SEARCH_THREADS,
-    candidates: list[Candidate] | None = None,
+    live_rows: list[CandidateRow] | None = None,
 ) -> list[tuple[Candidate, Ranking]]:
-    """Kept candidates with their rankings, best first."""
+    """Kept candidates with their rankings, best first; from the catalog without `live_rows`."""
     phase = _native_phase()
     spec = query_spec(query, ranker, limit, content_search_threads)
     rules = priority_spec(priorities)
     with _cancel_flag(native, cancel) as flag:
-        if candidates is not None:
-            rows = [candidate.to_row() for candidate in candidates]
-            kept = _rank_rows(native, rows, spec, rules, allows, flag)
+        if live_rows is not None:
+            kept = _rank_rows(native, live_rows, spec, rules, allows, flag)
         else:
             kept = None
             if phase == "memory":

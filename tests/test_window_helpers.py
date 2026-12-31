@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import unittest
+import weakref
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -81,6 +82,21 @@ class WindowHelpersTest(unittest.TestCase):
             [sys.executable, "-I", "-c", script], timeout=60, capture_output=True
         )
         self.assertEqual((finished.returncode, finished.stderr), (0, b""))
+
+    def test_an_idle_worker_keeps_nothing_of_its_last_job(self):
+        from winlauncher.ui.tasks import WorkerPool
+
+        class Entries(list):
+            """Can be watched by a weak reference."""
+
+        pool = WorkerPool(1, "test")
+        self.addCleanup(pool.close)
+        entries = Entries()
+        released = threading.Event()
+        weakref.finalize(entries, released.set)
+        pool.submit(entries.copy).result(timeout=5)
+        del entries
+        self.assertTrue(released.wait(timeout=5))
 
     def test_explorer_target_selects_the_entry_that_contains_a_result(self):
         explorer = ExplorerTarget(11, 22, self.root)

@@ -16,6 +16,7 @@ import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeAlias
 
 from winlauncher.catalog.model import (
     APPLICATION_SOURCE_PREFIX,
@@ -33,6 +34,13 @@ from winlauncher.search.matching import is_wildcard, matches_path
 from winlauncher.search.query import SearchQuery
 
 CANCEL_CHECK_INSTRUCTIONS = 1000
+
+# One candidate in the column order below, as SQL returns it and the Rust engine takes it.
+# Live listings keep their entries in this form: plain values cost the garbage collector,
+# which runs on the GUI thread, nothing however many there are.
+CandidateRow: TypeAlias = tuple[
+    str, str, str, str, str, str, int, float, int, int, float, int, bool, bool
+]
 
 # Column order must match `candidate_from_row` and the native module's `Candidate`.
 _CANDIDATE_SQL = """
@@ -104,7 +112,7 @@ class Candidate:
             self.attributes,
         )
 
-    def to_row(self) -> tuple:
+    def to_row(self) -> CandidateRow:
         """The native adapter uses the same column layout as candidate SQL."""
         return (
             self.path_text,
@@ -305,7 +313,7 @@ def _stream_items(
             raise
 
 
-def candidate_from_row(row: tuple) -> Candidate:
+def candidate_from_row(row: CandidateRow) -> Candidate:
     (
         path_text,
         identity,

@@ -31,6 +31,7 @@ from winlauncher.plugins.host import ItemMenu
 from winlauncher.plugins.search import PluginHit
 from winlauncher.search.commands import CommandHit
 from winlauncher.search.folder_only import FolderOnly
+from winlauncher.search.on_demand import WalkProgress
 from winlauncher.search.query import SearchQuery
 from winlauncher.search.query_parser import without_type_filter
 from winlauncher.search.ranking import SearchHit
@@ -38,7 +39,7 @@ from winlauncher.search.syntax_help import SyntaxTip
 from winlauncher.ui.bar_focus import BarFocus
 from winlauncher.ui.bar_geometry import SHADOW_MARGIN, BarGeometry
 from winlauncher.ui.bar_input import BarInput
-from winlauncher.ui.bar_messages import BarMessages, bar_label, folder_only_explanation
+from winlauncher.ui.bar_messages import BarMessages, bar_label, subfolder_explanation
 from winlauncher.ui.bar_placement import MIN_WIDTH, BarPlacement
 from winlauncher.ui.bar_preview import BarPreview
 from winlauncher.ui.bar_widgets import CalculationRow, ElidedLabel, KindFilters
@@ -138,8 +139,10 @@ class LauncherWindow(QWidget):
         # Width and position of the launcher bar; the Explorer bar docks to its window.
         self.placement = placement or BarPlacement(parent=self)
         self.scope: Path | None = None
-        # Set while the shown search leaves out the subfolders of its folder.
+        # Set while the catalog leaves out the subfolders of the searched folder; then
+        # `walk` tells how much of them the shown results include on demand.
         self.folder_only: FolderOnly | None = None
+        self.walk: WalkProgress | None = None
         self.kind: ItemKind | None = None
         self.filters = KindFilters(self)
         self.filters.chosen.connect(self.set_kind)
@@ -313,6 +316,7 @@ class LauncherWindow(QWidget):
         row.setContentsMargins(22, 2, 14, 2)
         row.setSpacing(4)
         row.addWidget(self.messages.status)
+        row.addWidget(self.messages.on_demand)
         row.addWidget(self.hint, 1)  # Takes the space left over, right-aligned.
         row.addSpacing(HINT_SPACING)
         self.filters.add_buttons(row, self)
@@ -413,21 +417,26 @@ class LauncherWindow(QWidget):
         missing: frozenset[Path] = frozenset(),
         content_search: str | None = None,
         folder_only: FolderOnly | None = None,
+        walk: WalkProgress | None = None,
     ) -> None:
         """Show new results; keep the selected target only when the query is unchanged.
 
         `query` is the file search behind the catalog hits; it drives the name
         highlighting and the size and date details. `missing` files are shown
         dimmed. Without hits, `content_search` is offered as the next query.
-        `folder_only` tells that the search left out its folder's subfolders.
+        `folder_only` tells that the catalog left out the folder's subfolders, and
+        `walk` how much of them an on-demand search added.
 
         A refresh of the same query that shows the same rows changes nothing, not
         even the search time: a constantly changing folder refreshes the shown
         query every few seconds, and redrawing it each time would flicker.
         """
-        previous = self.selected_row() if preserve_selection else None
-        same_folders = folder_only == self.folder_only
-        self.folder_only = folder_only
+        same_folders = (folder_only, walk) == (self.folder_only, self.walk)
+        # As an on-demand search finds better matches, the best one stays selected until
+        # the user selects another.
+        on_best = walk is not None and not same_folders and self.results.currentRow() == 0
+        previous = self.selected_row() if preserve_selection and not on_best else None
+        self.folder_only, self.walk = folder_only, walk
         self._label_scope()
         self.delegate.terms = query.terms if query is not None else ()
         rows = with_result_separators(
@@ -504,12 +513,12 @@ class LauncherWindow(QWidget):
 
     def show_scope(self, folder: Path | None) -> None:
         self.scope = folder
-        self.folder_only = None  # Known once the folder has been searched.
+        self.folder_only = self.walk = None  # Known once the folder has been searched.
         self._label_scope()
         self.clear_scope.setVisible(folder is not None)
 
     def _label_scope(self) -> None:
-        """Name the scope folder on its chip, and say if its subfolders are left out."""
+        """Name the scope folder on its chip, and say if the catalog leaves out its subfolders."""
         if (folder := self.scope) is None:
             return
         only = self.folder_only
@@ -527,7 +536,7 @@ class LauncherWindow(QWidget):
         self.clear_scope.setText(_scope_text(name, note))
         lines = [f"Searching in {folder}. Click to search everywhere."]
         if only is not None:
-            lines.append(folder_only_explanation(only))
+            lines.append(subfolder_explanation(only, on_demand=self.walk is not None))
         if not self.explorer_mode:
             lines.append("Shift+Tab: parent folder · Backspace: everywhere")
         self.clear_scope.setToolTip("\n".join(lines))

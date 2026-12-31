@@ -54,7 +54,8 @@ flowchart TD
 | `search/memory_index.py` | What the Rust memory index loads and the candidate plans it evaluates |
 | `search/service.py` | Streaming candidates into a bounded best-hits heap |
 | `search/explorer.py` | Live directory reads and a local listing shared by consecutive keystrokes |
-| `search/folder_only.py` | Whether a search sees only one folder's own entries, and why |
+| `search/folder_only.py` | Whether the catalog leaves out a searched folder's subfolders, and why |
+| `search/on_demand.py` | Reading those subfolders for one search session, with its limits |
 | `catalog/analysis.py` | Where the catalog piles up unopened entries, and suggestions to thin it out |
 | `search/syntax_help.py` | `?` queries: the search syntax and the user's keywords as help rows |
 | `search/commands.py` | Explorer tool hits bound to their folder, title/alias matching and ranking |
@@ -84,6 +85,7 @@ flowchart TD
 | `ui/controller.py` | Application startup and shutdown, service wiring, settings and exclusion dialogs |
 | `ui/platform_events.py` | Keyboard and filesystem event queues, listener lifetimes and repair requests |
 | `ui/index_status.py` | Scan progress, catalog counts, index warm-up and the status dialog |
+| `ui/on_demand.py` | The one folder read on demand for the current search, and its progress |
 | `ui/search_session.py` | Search timing, cancellation and pending actions. Resolves Ctrl+Shift+Enter against the current query before choosing an app launch or a menu command |
 | `ui/result_actions.py` | Result launches, Explorer selection, previews, favorites and history |
 | `ui/window.py`, `ui/bar_widgets.py` | Launcher layout, query state, kind filters and calculator row |
@@ -202,8 +204,9 @@ One scan is split along its responsibilities:
   from `os.scandir` before path construction and metadata lookup. Even excluded
   names can mark a code project. Application sources keep their exemption from
   file patterns. Ranking rules run during indexing only if a rule can ignore items.
-- For full scans, `_ScanPacer` compares the worker's `time.thread_time()` with
-  elapsed time at visit boundaries about every 50 ms, including excluded entries.
+- For full scans and on-demand reading, `ScanPacer` compares the worker's
+  `time.thread_time()` with elapsed time at visit boundaries about every 50 ms,
+  including excluded entries.
   When CPU usage exceeds the target, it waits on the cancellation event for the
   remaining time, at most 50 ms. All pauses precede the live SQLite write transaction.
 - `catalog/long_paths.py` gives every `stat`/`lstat`/`scandir` call the
@@ -278,6 +281,22 @@ search leaves out its folder's subfolders, and why, is decided once per search b
 `search/folder_only.py` on the worker, since it probes marker files. The answer also
 skips the pointless catalog pass, and `SearchOutcome` carries it with the hits to the
 chip, the footer and the no-matches message.
+
+In that case the launcher's chip and `in:` read the subfolders on demand.
+`ui/on_demand.py` owns the one `FolderWalk` and runs it on the `WALK` pool; the walk
+appends to a list that searches copy, so neither waits for the other, and
+`SearchService.outcome` ranks that copy instead of the catalog. `SearchSession` starts
+the walk once a result says that the catalog cannot answer, and drops it with the scope.
+`SearchOutcome.walk` is the progress the hits include, taken before the copy, so "no
+matches" never claims more than was searched, and a search is repeated only if it misses
+something. The walk ends for its readers only once its last entries are in the list, so
+an ended walk never grows. The footer shows the walk's own, newer progress. With
+`on_demand_keep`, `OnDemandSearch.kept` holds finished walks: the first search in such a
+folder uses the kept rows, and the new walk that starts after it shows them to searches
+until it ends and swaps in its own. Content searches leave kept rows out. Dropping a walk
+frees its entries because idle workers release their last job. Live entries are kept as
+`CandidateRow` tuples: 200,000 objects would hold up the cycle collector, which runs on
+the GUI thread.
 
 A dedicated Explorer pool keeps a stalled directory read out of the catalog
 search queue. Each search service can reuse one local listing. It checks the
@@ -552,7 +571,7 @@ The tree contains at most 2,000 affected entries plus their context ancestors;
 the worker still counts all matches and yields periodically to keep input fluid.
 
 Qt widgets live on the GUI thread. `BackgroundTasks` isolates catalog search,
-Explorer listings, direct navigation, indexing, prefetch, actions, previews,
+Explorer listings, on-demand reading, direct navigation, indexing, prefetch, actions, previews,
 network probes and the different plugin operations in dedicated pools.
 `ui/tasks.py` defines the worker counts and delivers results through a
 queued signal to callbacks on the GUI thread. Callbacks never

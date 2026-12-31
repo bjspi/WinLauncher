@@ -9,7 +9,7 @@ from pathlib import Path
 
 from winlauncher.catalog import long_paths, storage
 from winlauncher.catalog.indexer import catalog_item, classify_kind
-from winlauncher.search.candidates import Candidate
+from winlauncher.search.candidates import Candidate, CandidateRow
 from winlauncher.search.query import SearchQuery, SortOrder
 
 logger = logging.getLogger(__name__)
@@ -28,7 +28,7 @@ class ExplorerDirectory:
         self._generation = 0
         self._expires = 0.0
         self._stamp: int | None = None
-        self._entries: list[Candidate] = []
+        self._entries: list[CandidateRow] = []
 
     def clear(self, folder: Path | None = None) -> None:
         with self._lock:
@@ -37,9 +37,9 @@ class ExplorerDirectory:
                 self._folder = None
                 self._entries = []
 
-    def candidates(
+    def rows(
         self, folder: Path, query: SearchQuery, cancel: threading.Event | None
-    ) -> list[Candidate]:
+    ) -> list[CandidateRow]:
         # A file's size and modification time can change without touching its parent.
         if (
             query.sort == SortOrder.MODIFIED
@@ -89,13 +89,15 @@ def _modified(folder: Path) -> int | None:
         return None
 
 
-def _read_directory(folder: Path, cancel: threading.Event | None) -> tuple[list[Candidate], bool]:
+def _read_directory(
+    folder: Path, cancel: threading.Event | None
+) -> tuple[list[CandidateRow], bool]:
     """The folder's entries, and whether every one of them could be read.
 
     Raises ValueError with a user-facing message if the folder cannot be listed: an
     empty result would claim that nothing in it matches.
     """
-    candidates = []
+    rows = []
     complete = True
     try:
         with long_paths.scandir(folder) as entries:
@@ -109,11 +111,11 @@ def _read_directory(folder: Path, cancel: threading.Event | None) -> tuple[list[
                         entry.stat(follow_symlinks=False),
                         classify_kind(path, entry.is_dir()),
                     )
-                    candidates.append(Candidate.from_item(item))
+                    rows.append(Candidate.from_item(item).to_row())
                 except OSError:
                     complete = False
                     logger.debug("Explorer entry unavailable: %s", entry.path, exc_info=True)
     except OSError as error:
         logger.warning("Explorer directory unavailable: %s", folder, exc_info=True)
         raise storage.unreadable(folder, error) from error
-    return candidates, complete
+    return rows, complete

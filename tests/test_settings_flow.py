@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QLocale, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -28,7 +28,7 @@ from winlauncher.ui.controller import LauncherController
 from winlauncher.ui.ranking_settings import format_advanced_rules
 from winlauncher.ui.settings import SettingsDialog
 from winlauncher.ui.tasks import TaskCategory
-from winlauncher.ui.widgets import NUMBER_FIELD_WIDTH
+from winlauncher.ui.widgets import NUMBER_FIELD_WIDTH, NumberField
 
 
 class UnfinishedEntryTest(LauncherTest):
@@ -320,6 +320,18 @@ class SettingsFlowTest(LauncherTest):
         self.assertEqual(field.text(), "5")
         dialog.deleteLater()
 
+    def test_number_fields_read_digits_grouped_as_the_region_writes_them(self):
+        for region, text in (
+            (QLocale.Language.German, "350.000"),
+            (QLocale.Language.English, "350,000"),
+        ):
+            field = NumberField((10_000, 1_000_000), 200_000)
+            field.setLocale(QLocale(region))
+            field.validator().setLocale(QLocale(region))
+            field.clear()
+            QTest.keyClicks(field, text)
+            self.assertEqual((field.text(), field.value()), (text, 350_000))
+
     def test_the_refresh_interval_is_shown_in_minutes_and_kept_until_changed(self):
         settings = replace(self.controller.settings, rescan_seconds=90)  # From the file.
         dialog = self.settings_dialog(settings)
@@ -329,6 +341,29 @@ class SettingsFlowTest(LauncherTest):
         self.assertEqual(dialog.read_settings(), settings)
         dialog.folders.scan_interval.setText("45")
         self.assertEqual(dialog.read_settings().rescan_seconds, 45 * 60)
+
+    def test_the_on_demand_search_is_set_below_the_catalog(self):
+        settings = replace(self.controller.settings, on_demand_search=False, on_demand_keep=False)
+        dialog = self.settings_dialog(settings)
+        self.addCleanup(dialog.deleteLater)
+        dialog.show_page("Search folders")
+        page = dialog.folders
+        details = (page.on_demand_keep, page.on_demand_entries, page.on_demand_seconds)
+        self.assertFalse(any(control.isEnabled() for control in details))
+        self.assertEqual(dialog.read_settings(), settings)
+        page.on_demand.setChecked(True)
+        self.assertTrue(all(control.isEnabled() for control in details))
+        page.on_demand_keep.setChecked(True)
+        QTest.keyClick(page.on_demand_entries, Qt.Key.Key_Up)
+        page.on_demand_seconds.setText("999")
+        changed = dialog.read_settings()
+        self.assertEqual((changed.on_demand_search, changed.on_demand_keep), (True, True))
+        self.assertEqual(
+            (changed.on_demand_max_entries, changed.on_demand_max_seconds), (210_000, 120)
+        )
+        for invalid in ({"on_demand_max_entries": 9_999}, {"on_demand_max_seconds": 121}):
+            with self.assertRaisesRegex(ValueError, "on-demand search must stop"):
+                replace(settings, **invalid)
 
     def test_search_settings_save_and_refresh_without_reindexing(self):
         c = self.controller

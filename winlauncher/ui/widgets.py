@@ -446,16 +446,25 @@ def _texts(title: str, description: str) -> QVBoxLayout:
 
 
 class NumberField(QLineEdit):
-    """A number within `bounds`; arrow keys and the wheel step by one.
+    """A number within `bounds`; arrow keys and the wheel change it by `step`.
 
     Whole by default; with `decimals` a float, typed with a point or a comma.
     Not a `QSpinBox`: Qt 6.12 collapses the text area of style-sheet spin boxes
     without buttons, which leaves them empty and impossible to type into.
     """
 
-    def __init__(self, bounds: tuple[int, int], value: float, unit: str = "", *, decimals: int = 0):
+    def __init__(
+        self,
+        bounds: tuple[int, int],
+        value: float,
+        unit: str = "",
+        *,
+        decimals: int = 0,
+        step: int = 1,
+    ):
         super().__init__()
         self.bounds = bounds
+        self.step = step
         self.decimals = decimals
         if decimals:
             pattern = QRegularExpression(rf"\d*([.,]\d{{0,{decimals}}})?")
@@ -468,13 +477,16 @@ class NumberField(QLineEdit):
 
     def value(self) -> float:
         """The typed number clamped to `bounds`; the last valid value while empty."""
-        try:
-            if self.decimals:
+        if self.decimals:
+            try:
                 number = round(float(self.text().replace(",", ".")), self.decimals)
-            else:
-                number = int(self.text())
-        except ValueError:
-            return self._last_valid
+            except ValueError:
+                return self._last_valid
+        else:
+            # As the validator reads it, which lets digits be grouped, as in 350.000.
+            number, valid = self.locale().toInt(self.text())
+            if not valid:
+                return self._last_valid
         return min(max(number, self.bounds[0]), self.bounds[1])
 
     def setValue(self, value: float) -> None:  # noqa: N802 - mirrors QSpinBox.
@@ -487,11 +499,12 @@ class NumberField(QLineEdit):
         if steps is None:
             super().keyPressEvent(event)
         else:
-            self.setValue(self.value() + steps)
+            self.setValue(self.value() + steps * self.step)
 
     def wheelEvent(self, event) -> None:  # noqa: N802 - Qt override.
         if self.hasFocus() and event.angleDelta().y():
-            self.setValue(self.value() + (1 if event.angleDelta().y() > 0 else -1))
+            up = event.angleDelta().y() > 0
+            self.setValue(self.value() + (self.step if up else -self.step))
         else:
             super().wheelEvent(event)
 
@@ -503,9 +516,10 @@ def number_field(
     unit: str = "",
     *,
     decimals: int = 0,
+    step: int = 1,
 ) -> NumberField:
     """A number field as wide as the others in Settings, its digits at the right."""
-    field = NumberField(bounds, value, unit, decimals=decimals)
+    field = NumberField(bounds, value, unit, decimals=decimals, step=step)
     field.setAccessibleName(accessible_name)
     field.setFixedWidth(NUMBER_FIELD_WIDTH)
     field.setAlignment(Qt.AlignmentFlag.AlignRight)

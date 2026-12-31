@@ -7,6 +7,9 @@ and the Ctrl shortcuts for menu commands wait for them.
 A live plugin's keyword (`Plugin.live_search`) hands the text to the plugin's own
 search: after a longer pause in typing, on workers of their own, cancelled when
 the text changes or the plugin's time is up.
+
+Below a folder the catalog cannot answer for, an on-demand search (`ui/on_demand.py`)
+reads the subfolders meanwhile; the query runs again as it finds more.
 """
 
 from __future__ import annotations
@@ -34,12 +37,14 @@ from winlauncher.plugins.search import PluginQuery, configured_keyword, merge_hi
 from winlauncher.search.commands import CommandHit, search_commands
 from winlauncher.search.folder_only import FolderOnly
 from winlauncher.search.native_engine import native_availability
+from winlauncher.search.on_demand import FolderWalk, WalkProgress, WalkState, may_walk
 from winlauncher.search.query import SearchQuery
 from winlauncher.search.query_parser import parse_query
 from winlauncher.search.ranking import SearchHit
 from winlauncher.search.service import SearchService
 from winlauncher.search.syntax_help import HelpQuery, help_query, syntax_tips
 from winlauncher.settings import Settings
+from winlauncher.ui.on_demand import OnDemandSearch
 from winlauncher.ui.result_rows import LauncherHit
 from winlauncher.ui.tasks import BackgroundTasks, TaskCategory
 from winlauncher.ui.window import LauncherWindow
@@ -51,6 +56,9 @@ LIVE_DEBOUNCE_MS = 300
 # While the bar is hidden, catalog changes renew its start list at most this often;
 # opening the bar confirms the list with a fresh search anyway.
 PREFETCH_INTERVAL_MS = 30_000
+# Searching what an on-demand search has found so far takes longer the more that is.
+# Rest this many times as long before the next pass, so that typing stays smooth.
+WALK_SEARCH_REST = 3
 # Words only: no filters, exclusions, quotes, wildcards, paths or navigation.
 _PLAIN_WORDS = re.compile(r"[^:!*?\[\]\"\\/%~]+")
 # What the typed text asks for: a file search, a website plus its file search, or
@@ -68,7 +76,10 @@ class SearchResults:
     missing: frozenset[Path] = field(default_factory=frozenset)
     command_folder: Path | None = None
     problem: str = ""  # Why a live plugin found nothing, such as being signed out.
-    folder_only: FolderOnly | None = None  # The search left out this folder's subfolders.
+    # The catalog left out this folder's subfolders; `walk` tells how far an on-demand
+    # search of them got for these hits.
+    folder_only: FolderOnly | None = None
+    walk: WalkProgress | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +117,7 @@ class SearchSession(QObject):
         self.refresh_pending = False  # The catalog changed during that search.
         self.displayed_query: LauncherQuery | None = None
         self.displayed_command_folder: Path | None = None
+        self.displayed_in_explorer = False  # In the Explorer bar, which reads no subfolders.
         self.pending: PendingAction | CtrlShortcut | None = None
         # Kept ready while the bar is hidden, so it opens with its list at once.
         self.start_list: StartList | None = None
@@ -119,6 +131,9 @@ class SearchSession(QObject):
         self.live_timeout = QTimer(self)
         self.live_timeout.setSingleShot(True)
         self.live_timeout.timeout.connect(self._live_timed_out)
+        self.on_demand = OnDemandSearch(tasks, self)
+        self.on_demand.progressed.connect(self._walk_progressed)
+        self.next_walk_search = 0.0  # `time.monotonic` of the earliest next pass.
         self.prefetch_later = QTimer(self)
         self.prefetch_later.setSingleShot(True)
         self.prefetch_later.setInterval(PREFETCH_INTERVAL_MS)
@@ -158,12 +173,14 @@ class SearchSession(QObject):
             if website is not None:
                 self.window.show_kind(None)
                 return website
-        query = parse_query(self.window.query.text(), self.window.scope)
+        query = parse_query(self.window.query.text())
         # The compact bar of a file dialog has no folder: it searches everywhere.
         # An Explorer folder and the launcher's Tab chip both list their live entries
-        # first, so a folder outside the indexed roots shows its contents too.
-        if self.window.scope is not None and query.scope == self.window.scope:
-            query = replace(query, explorer=True)
+        # first, so a folder outside the indexed roots shows its contents too. A typed
+        # path or `in:` names its own folder instead.
+        chip = self.window.scope
+        if chip is not None and query.scope is None and query.navigation is None:
+            query = replace(query, scope=chip, explorer=True)
         if query.kind is None:
             query = replace(query, kind=self.window.kind)
         self.window.show_kind(query.kind)
@@ -208,13 +225,17 @@ class SearchSession(QObject):
         try:
             query = self.current_query()
         except ValueError as exc:
-            self.pending = None
+            self.pending = self.displayed_query = None
             self.window.messages.show(str(exc))
+            self.window.messages.show_walk(None)
             return
+        if not self.on_demand.reads(self._on_demand_folder(query)):
+            self._stop_walk()
         cancel = self.running = threading.Event()
+        command_folder, walk = self._command_folder(query), self._walk_to_search(query)
         self.tasks.submit(
             _task_category(query),
-            partial(self._work, query, self.settings(), cancel, self._command_folder(query)),
+            partial(self._work, query, self.settings(), cancel, command_folder, walk),
             partial(self._completed, cancel, query),
             partial(self._failed, cancel),
         )
@@ -245,6 +266,9 @@ class SearchSession(QObject):
         A running search finishes first: restarted for each change, a long content
         search would never show its results. Changed settings do restart it.
         """
+        if settings_changed:
+            self._stop_walk()
+            self.on_demand.forget()  # The folders were read by the old rules.
         if self.window.isVisible():
             if self._live_plugin() is not None:
                 return
@@ -285,6 +309,7 @@ class SearchSession(QObject):
         return (
             self.displayed_query == query
             and self.displayed_command_folder == self._command_folder(query)
+            and self.displayed_in_explorer == self.window.explorer_mode
         )
 
     def prefetch_start_list(self) -> None:
@@ -341,6 +366,8 @@ class SearchSession(QObject):
             self.run()
             return
         if hit is None:
+            if self._walk_may_add(query):
+                self.pending = action
             return
         if action is PendingAction.OPEN:
             files = _file_query(query)
@@ -357,6 +384,7 @@ class SearchSession(QObject):
         self.debounce.stop()
         self.prefetch_later.stop()  # Renewed right below.
         self._abandon_running()
+        self._stop_walk()
         self.service.explorer.clear()
         self.prefetch_start_list()
 
@@ -366,6 +394,7 @@ class SearchSession(QObject):
         self.debounce.stop()
         self.prefetch_later.stop()
         self._abandon_running()
+        self._stop_walk()
         self.service.explorer.clear()
         if self.prefetching is not None:
             self.prefetching.set()
@@ -382,12 +411,83 @@ class SearchSession(QObject):
             self.running.set()
             self.running = None
 
+    def _stop_walk(self) -> None:
+        self.on_demand.stop()
+        self.window.messages.show_walk(None)
+
+    def _on_demand_folder(self, query: LauncherQuery) -> Path | None:
+        """The folder whose subfolders `query` may read on demand. A typed path lists one
+        folder and the Explorer bar completes names, so neither does."""
+        if self.window.explorer_mode or not isinstance(query, SearchQuery):
+            return None
+        return query.scope if query.navigation is None else None
+
+    def _walk_to_search(self, query: LauncherQuery) -> FolderWalk | None:
+        """What `query` can use of its folder's subfolders: their walk, or a kept one at first.
+
+        A content search leaves out what is kept: it reads files, some of which may be
+        excluded by now, and is repeated after the new walk anyway.
+        """
+        walk = self.on_demand.known(self._on_demand_folder(query))
+        if walk is None or not isinstance(query, SearchQuery) or query.content_text is None:
+            return walk
+        current = walk is self.on_demand.walk and walk.progress.state is not WalkState.UPDATING
+        return walk if current else None
+
+    def _follow_walk(self, query: LauncherQuery, result: SearchResults) -> WalkProgress | None:
+        """How much of the folder's subfolders `result` includes from an on-demand search,
+        which starts here where the catalog cannot answer."""
+        only = result.folder_only
+        if (
+            only is None
+            or self._on_demand_folder(query) is None
+            or not may_walk(only, self.settings())
+        ):
+            self._stop_walk()
+            return None
+        used_kept = result.walk is not None and not self.on_demand.reads(only.folder)
+        self.on_demand.start(only, self.settings())
+        self.next_walk_search = time.monotonic() + WALK_SEARCH_REST * result.elapsed_ms / 1000
+        if used_kept:
+            return replace(result.walk, state=WalkState.UPDATING)
+        return result.walk or WalkProgress()
+
+    def _walk_progressed(self) -> None:
+        """Show how far the on-demand search got, and search again what it has found."""
+        if self.displayed_query is None:
+            return  # A message, such as a mistake in the query, took the results' place.
+        self.window.messages.show_walk(self.on_demand.walk)
+        if self.running is None and not self.debounce.isActive() and self._walk_has_more():
+            self.run()
+
+    def _walk_may_add(self, query: LauncherQuery) -> bool:
+        """Whether an on-demand search was unfinished in the shown results of `query`."""
+        shown = self.window.walk
+        browses = isinstance(query, SearchQuery) and query.browses_folder
+        return shown is not None and shown.reading and not browses
+
+    def _walk_has_more(self) -> bool:
+        """Whether to repeat the shown search, since the walk went on after it.
+
+        While it reads, that takes new entries and a rest between passes; a content search
+        reads files, so it waits for all of them.
+        """
+        walk, query, shown = self.on_demand.walk, self.displayed_query, self.window.walk
+        if walk is None or query is None or shown is None or not self._walk_may_add(query):
+            return False
+        progress = walk.progress
+        if not progress.reading:
+            return True
+        rested = time.monotonic() >= self.next_walk_search
+        return rested and progress.found > shown.found and query.content_text is None
+
     def _work(
         self,
         query: LauncherQuery,
         settings: Settings,
         cancel: threading.Event,
         command_folder: Path | None = None,
+        walk: FolderWalk | None = None,
     ) -> SearchResults:
         """Search the catalog; a website or a plugin's keyword answers above the files.
 
@@ -401,7 +501,7 @@ class SearchSession(QObject):
         hits: list[LauncherHit] = []
         limit = settings.max_results
         plugins = PluginSearch()
-        only = None
+        only = progress = None
         if isinstance(query, HelpQuery):
             plugin_tips = self.plugins.tips(settings.plugins) if self.plugins is not None else []
             keywords = self._plugin_keywords(settings)
@@ -419,8 +519,8 @@ class SearchSession(QObject):
         elif isinstance(query, WebsiteQuery):
             hits.append(query.target())
         if (files := _file_query(query)) is not None:
-            outcome = self.service.outcome(files, settings, cancel=cancel)
-            found, only = outcome.hits, outcome.folder_only
+            outcome = self.service.outcome(files, settings, cancel=cancel, walk=walk)
+            found, only, progress = outcome.hits, outcome.folder_only, outcome.walk
             # Only a plain search adds every plugin; a keyword already named one.
             if isinstance(query, SearchQuery):
                 plugins = self._search_plugins(files, settings, cancel)
@@ -441,7 +541,12 @@ class SearchSession(QObject):
             plugins.summary(),
         )
         return SearchResults(
-            hits, elapsed_ms, _missing_files(hits), command_folder, folder_only=only
+            hits,
+            elapsed_ms,
+            _missing_files(hits),
+            command_folder,
+            folder_only=only,
+            walk=progress,
         )
 
     def _plugin_keywords(self, settings: Settings) -> dict[str, str]:
@@ -491,20 +596,21 @@ class SearchSession(QObject):
         pending, self.pending = self.pending, None
         if pending is not None:
             self._request_action(self.window.selected_hit(), pending)
-        if self.refresh_pending and self.window.isVisible():
+        if self.window.isVisible() and (self.refresh_pending or self._walk_has_more()):
             self.run()
 
     def _show(self, query: LauncherQuery, result: SearchResults) -> None:
-        same_query = (
-            self.displayed_query == query and self.displayed_command_folder == result.command_folder
-        )
+        same_query = self._is_displayed(query)
         self.displayed_query = query
         self.displayed_command_folder = result.command_folder
+        self.displayed_in_explorer = self.window.explorer_mode
+        walk = self._follow_walk(query, result)
         files = _file_query(query)
         terms = files or (query.search if isinstance(query, PluginQuery) else None)
+        names_known = walk is None or not walk.reading
         offer = (
             content_search_text(self.window.query.text())
-            if not result.hits and files is not None and files.content_text is None
+            if not result.hits and files is not None and files.content_text is None and names_known
             else None
         )
         self.window.set_results(
@@ -515,7 +621,9 @@ class SearchSession(QObject):
             missing=result.missing,
             content_search=offer,
             folder_only=result.folder_only,
+            walk=walk,
         )
+        self.window.messages.show_walk(self.on_demand.walk)
 
     def _failed(self, cancel: threading.Event, message: str) -> None:
         if cancel is not self.running:
@@ -525,6 +633,7 @@ class SearchSession(QObject):
         self.displayed_query = None
         self.pending = None
         self.window.messages.show_search_error(message)
+        self.window.messages.show_walk(None)
 
 
 def _file_query(query: LauncherQuery) -> SearchQuery | None:

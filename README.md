@@ -40,6 +40,7 @@ or searches the folder you are in when you simply start typing in Explorer.
 | 🖱️ **Your own menu commands** | Right-click a folder → **Open in Windows Terminal** or **Open Command Prompt here**, or add any command line of your own in Settings → Commands. |
 | 🎯 **Rich query language** | `type:`, `ext:`, `in:`, `path:`, `name:`, dates, sorting, `!exclusions` and more, colored as you type; invalid values are underlined. |
 | 🚫 **Clean results by default** | Skips `.git*`, caches (`__pycache__`, `.ruff_cache`, `.mypy_cache`, …), virtual environments under any name, `node_modules`, `build`, `dist`, Gradle folders and folders marked with `.nobackup`. |
+| 🐢 **Excluded folders on demand** | Press <kbd>Tab</kbd> on an excluded or unindexed folder and type: WinLauncher reads its subfolders right then and shows matches as they come in, without adding anything to the catalog. The next search there answers at once from memory ([more](#searching-an-excluded-folder)). |
 | 🔄 **Always current** | Watches your folders live; file changes refresh exactly that file, folder changes only their subtree. |
 | ⌨️ **Keyboard first** | <kbd>Enter</kbd> opens, <kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>9</kbd> opens a numbered result, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> shows it in its folder. |
 | 🌗 **Light or dark** | Follows the Windows color scheme, or stays light or dark as you choose in **Settings → General**. |
@@ -60,9 +61,10 @@ original Explorer tab, without opening another window. Clearing the scope return
 to the global launcher.
 
 An excluded folder still answers when you name it: open it in Explorer, press
-<kbd>Tab</kbd> on it, type its path or use `in:`. You then see its own files and
-folders, but nothing from its subfolders. The amber chip (`in Temp · excluded`) or
-"this folder only (excluded)" in the footer reminds you of that.
+<kbd>Tab</kbd> on it, type its path or use `in:`. A typed path and the Explorer bar show
+the folder's own files and folders, as "this folder only (excluded)" or the amber chip
+(`in Temp · excluded`) reminds you. <kbd>Tab</kbd> and `in:` also
+[search its subfolders](#searching-an-excluded-folder).
 
 **Quick Switch** brings the same bar to Open and Save dialogs. Click into a
 dialog's file list and start typing to search all your folders, wherever the
@@ -97,7 +99,7 @@ and replaces it, and your settings and catalog stay. You can
 a `winlauncher` command that starts without a console window:
 
 ```powershell
-pipx install "winlauncher[rust] @ git+https://github.com/bjspi/WinLauncher.git@v0.28.2"
+pipx install "winlauncher[rust] @ git+https://github.com/bjspi/WinLauncher.git@v0.29.0"
 winlauncher --show
 ```
 
@@ -529,6 +531,27 @@ typing a project's name finds its folder before anything inside.
 opened and suggests a depth, the projects switch or a low rank, each with how many
 entries it touches and how many of those you opened. Ticked suggestions change the
 settings at once.
+
+### Searching an excluded folder
+
+Press <kbd>Tab</kbd> on an excluded or unindexed folder, or use `in:`, and type. What the
+catalog left out is then read on demand:
+
+- **Matches arrive while it reads**, nearest folders first. The footer counts along in
+  amber: "Slow on-demand search · 23,000 scanned…".
+- **Results stay in memory** until you quit WinLauncher or change a setting. The next
+  search in the folder shows them at once and reads it again meanwhile. 100,000 entries
+  take 50 to 100 MB; nothing is written to disk or added to the catalog.
+- **It ends after 15 seconds or 200,000 entries** and then says so. <kbd>Tab</kbd> into a
+  subfolder searches the rest.
+- **Your exclusions still apply below the folder**, so its `node_modules` or a marked
+  subfolder stays out. Network folders are read only with **Subfolders on network
+  drives** turned on.
+
+**Settings → Search folders → On-demand search** changes both limits, and turns keeping
+the results or the whole search off.
+
+### Choosing what to exclude
 
 **Settings → Exclusions** takes absolute folders (drag & drop works), file/folder-name
 patterns with `*`, `?` and `[…]` wildcards, and marker file names. Defaults:

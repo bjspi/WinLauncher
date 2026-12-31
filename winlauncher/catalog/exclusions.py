@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -45,19 +45,25 @@ class ExclusionPolicy:
     raise_marker_errors: bool = False
     keep_marked_folders: bool = False
     _excluded_keys: tuple[str, ...] = field(init=False, repr=False)
+    _marker_names: frozenset[str] = field(init=False, repr=False)
     _plain_names: frozenset[str] = field(init=False, repr=False)
-    _name_globs: tuple[re.Pattern[str], ...] = field(init=False, repr=False)
-    _path_globs: tuple[re.Pattern[str], ...] = field(init=False, repr=False)
+    # Scans match every entry, so all globs are tried as one expression, and a path is
+    # only matched if its name fits the last part of some path pattern.
+    _name_glob: re.Pattern[str] | None = field(init=False, repr=False)
+    _path_glob: re.Pattern[str] | None = field(init=False, repr=False)
+    _path_glob_names: re.Pattern[str] | None = field(init=False, repr=False)
     _directory_cache: dict[Path, bool] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self._excluded_keys = tuple(path_key(p) for p in self.paths)
+        self._marker_names = frozenset(marker.casefold() for marker in self.markers)
         patterns = [normalize(p).replace("\\", "/") for p in self.patterns]
         path_patterns = [p for p in patterns if "/" in p]
         name_patterns = [p for p in patterns if "/" not in p]
         self._plain_names = frozenset(p for p in name_patterns if not _is_glob(p))
-        self._name_globs = tuple(_compile_glob(p) for p in name_patterns if _is_glob(p))
-        self._path_globs = tuple(_compile_path_glob(p) for p in path_patterns)
+        self._name_glob = _any_of(fnmatch.translate(p) for p in name_patterns if _is_glob(p))
+        self._path_glob = _any_of(_path_regex(p) for p in path_patterns)
+        self._path_glob_names = _any_of(_last_name_regex(p) for p in path_patterns)
 
     def fresh(self) -> ExclusionPolicy:
         """The same rules with an empty marker cache."""
@@ -92,7 +98,15 @@ class ExclusionPolicy:
         """
         if directory:
             return True
-        return path_key(path) not in self._excluded_keys and not self._matches_pattern(path)
+        return not self.excludes_exactly(path_key(path)) and not self._matches_pattern(path)
+
+    def excludes_exactly(self, identity: str) -> bool:
+        """Whether the path with this `path_key` is excluded itself, not just a parent."""
+        return identity in self._excluded_keys
+
+    def is_marker(self, entry_name: str) -> bool:
+        """Whether an entry of this name excludes the folder it lies in."""
+        return entry_name.casefold() in self._marker_names
 
     def excludes_path(self, path: Path) -> bool:
         """Check explicit path exclusions, independent of patterns and markers."""
@@ -104,13 +118,13 @@ class ExclusionPolicy:
         A listing shares the normalized parent across all its names. The separator
         is a Unicode normalization boundary, so each name can be normalized alone.
         """
-        prefix = _pattern_path(folder) + "/" if self._path_globs else ""
+        prefix = _pattern_path(folder) + "/" if self._path_glob else ""
 
         def matches(entry_name: str) -> bool:
             name = normalize(entry_name)
             if self._matches_name(name):
                 return True
-            return bool(prefix) and self._matches_path((prefix + name).rstrip("/"))
+            return self._ends_path_pattern(name) and self._matches_path(prefix + name)
 
         return matches
 
@@ -121,7 +135,7 @@ class ExclusionPolicy:
         allowed = (
             self._allows_parent(folder)
             and not self._matches_pattern(folder)
-            and not self._has_marker(folder)
+            and not self.has_marker(folder)
         )
         self._directory_cache[folder] = allowed
         return allowed
@@ -131,16 +145,21 @@ class ExclusionPolicy:
 
     def _matches_pattern(self, path: Path) -> bool:
         return self._matches_name(normalize(path.name)) or (
-            bool(self._path_globs) and self._matches_path(_pattern_path(path))
+            self._path_glob is not None and self._matches_path(_pattern_path(path))
         )
 
     def _matches_name(self, name: str) -> bool:
-        return name in self._plain_names or any(glob.fullmatch(name) for glob in self._name_globs)
+        return name in self._plain_names or _fits(self._name_glob, name)
+
+    def _ends_path_pattern(self, name: str) -> bool:
+        """Whether some path pattern could match a path with this last component."""
+        return _fits(self._path_glob_names, name)
 
     def _matches_path(self, path: str) -> bool:
-        return any(glob.fullmatch(path) for glob in self._path_globs)
+        return _fits(self._path_glob, path)
 
-    def _has_marker(self, folder: Path) -> bool:
+    def has_marker(self, folder: Path) -> bool:
+        """Whether a marker file in `folder` itself excludes it; asks the disk."""
         for marker in self.markers:
             try:
                 long_paths.stat(folder / marker)
@@ -162,11 +181,17 @@ def _is_glob(pattern: str) -> bool:
     return not _GLOB_CHARACTERS.isdisjoint(pattern)
 
 
-def _compile_glob(pattern: str) -> re.Pattern[str]:
-    return re.compile(fnmatch.translate(pattern))
+def _any_of(expressions: Iterable[str]) -> re.Pattern[str] | None:
+    """One pattern that matches what any of the expressions does; None without any."""
+    alternatives = [f"(?:{expression})" for expression in expressions]
+    return re.compile("|".join(alternatives)) if alternatives else None
 
 
-def _compile_path_glob(pattern: str) -> re.Pattern[str]:
+def _fits(pattern: re.Pattern[str] | None, text: str) -> bool:
+    return pattern is not None and pattern.fullmatch(text) is not None
+
+
+def _path_regex(pattern: str) -> str:
     """Match a path pattern against `/`-prefixed paths such as `/c:/work/app`.
 
     `*`, `?` and `[…]` stay within one folder name and `**` spans any number of
@@ -174,13 +199,22 @@ def _compile_path_glob(pattern: str) -> re.Pattern[str]:
     root; others match the trailing folders of a path, so `android/**/build`
     excludes every `build` folder somewhere below any `android` folder.
     """
-    pattern = _SEPARATORS.sub("/", pattern).rstrip("/")
-    segments = pattern.strip("/").split("/")
+    segments = _pattern_segments(pattern)
     anchored = pattern.startswith("/") or segments[0].endswith(":")
     regex = "" if anchored else _ANY_FOLDERS
     for segment in segments:
         regex += _ANY_FOLDERS if segment == "**" else "/" + _segment_regex(segment)
-    return re.compile(regex)
+    return regex
+
+
+def _last_name_regex(pattern: str) -> str:
+    """What the last component of a path matching `pattern` looks like."""
+    last = _pattern_segments(pattern)[-1]
+    return "[^/]*" if last == "**" else _segment_regex(last)
+
+
+def _pattern_segments(pattern: str) -> list[str]:
+    return _SEPARATORS.sub("/", pattern).strip("/").split("/")
 
 
 def _segment_regex(segment: str) -> str:
