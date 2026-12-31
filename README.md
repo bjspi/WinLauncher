@@ -59,6 +59,11 @@ indexing and recursive search. Clicking a folder or pressing Enter navigates the
 original Explorer tab, without opening another window. Clearing the scope returns
 to the global launcher.
 
+An excluded folder still answers when you name it: open it in Explorer, press
+<kbd>Tab</kbd> on it, type its path or use `in:`. You then see its own files and
+folders, but nothing from its subfolders. The amber chip (`in Temp · excluded`) or
+"this folder only (excluded)" in the footer reminds you of that.
+
 **Quick Switch** brings the same bar to Open and Save dialogs. Click into a
 dialog's file list and start typing to search all your folders, wherever the
 dialog opened; typing in the file-name box stays ordinary typing (<kbd>Esc</kbd>
@@ -352,7 +357,7 @@ D:\Work\Shared report.pdf               find this file directly, even outside in
 Paste an absolute file path and use **Ctrl+Enter** or **Show in containing folder**
 to open its folder with the file selected. Absolute paths use the same direct
 navigation as `~/`; spaces belong to the path, and the quotes of Explorer's
-"Copy as path" are removed. For a catalog search within a folder, use
+"Copy as path" are removed. A typed path also works inside excluded folders. For a catalog search within a folder, use
 `in:"D:\Work" report` (a leading `D:\Work\ report` now navigates instead). `%` suggestions and exact references such as
 `%TEMP%` show the variable name and its full resolved path; `%TEMP%\` lists its contents.
 `shell:` suggests the shell folders Explorer and the Run dialog know, such as
@@ -480,7 +485,8 @@ points to a folder (`%APPDATA%`, `%USERPROFILE%`, your own) plus known folders s
 as `%DOWNLOADS%`, `%DESKTOP%`, `%STARTUP%` or `%SENDTO%`. Only names starting with
 what you typed appear: `%user` shows `%USERPROFILE%`, not `%TEMP%`. A trailing `/` or `\` lists direct children;
 `~/Doc` completes names below your user directory. These shortcuts work without
-indexing that folder, run in the background and honor exclusions and markers.
+indexing that folder and run in the background; excluded folders list their own
+entries too.
 `in:%USERPROFILE%` also expands variables when filtering the existing catalog.
 
 ## 💬 Search plugins

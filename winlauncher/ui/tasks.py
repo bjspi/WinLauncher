@@ -20,7 +20,8 @@ class TaskCategory(StrEnum):
     """Each category has its own pool, so a long scan never delays a search or launch."""
 
     SEARCH = "search"
-    EXPLORER = "explorer"  # A slow directory listing must not delay catalog queries.
+    # Searches in one folder: a slow directory listing must not delay catalog queries.
+    EXPLORER = "explorer"
     # Direct path navigation: a slow network share must never delay catalog searches.
     NAVIGATION = "navigation"
     PREFETCH = "prefetch"  # Results computed ahead of time, such as the start list.

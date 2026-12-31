@@ -84,6 +84,16 @@ class ExclusionPolicy:
         """Whether entries inside `folder` may be listed, and the folder scanned."""
         return not self.excludes_path(folder) and self._allows_directory(folder)
 
+    def allows_listed(self, path: Path, *, directory: bool) -> bool:
+        """Whether the live listing of a folder the user opened shows its entry `path`.
+
+        What excludes the opened folder or one above it does not count there. Folders
+        always show, as in Explorer; a file is left out if a rule names it itself.
+        """
+        if directory:
+            return True
+        return path_key(path) not in self._excluded_keys and not self._matches_pattern(path)
+
     def excludes_path(self, path: Path) -> bool:
         """Check explicit path exclusions, independent of patterns and markers."""
         return bool(self._excluded_keys) and path_key(path).startswith(self._excluded_keys)

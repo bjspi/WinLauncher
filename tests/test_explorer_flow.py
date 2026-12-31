@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -24,6 +25,7 @@ from winlauncher.platform.gesture import (
 from winlauncher.search.commands import CommandHit
 from winlauncher.search.query_parser import parse_query
 from winlauncher.search.ranking import SearchHit
+from winlauncher.search.service import SearchOutcome
 from winlauncher.ui.bar_geometry import EXPLORER_RIGHT_GAP, EXPLORER_WIDTH, SHADOW_MARGIN
 from winlauncher.ui.search_session import PendingAction
 from winlauncher.ui.tasks import TaskCategory
@@ -174,6 +176,59 @@ class ExplorerFlowTest(LauncherTest):
         self.assertEqual(self.window.result_scope, self.root)
         self.assertTrue(self.controller.search.current_query().explorer)
 
+    def test_the_bar_says_when_an_excluded_folder_is_searched_without_its_subfolders(self):
+        folder = self.root / "oa-26"
+        (folder / "out").mkdir(parents=True)
+        (folder / "out" / "berlin.jpg").touch()
+        (folder / "build.log").touch()
+        (folder / ".nobackup").touch()
+        chip, messages = self.window.clear_scope, self.window.messages
+
+        def search(text: str, category: TaskCategory) -> list[Path]:
+            self.window.query.setText(text)
+            self.controller.search.run()
+            self.tasks.finish(category)
+            results = self.window.results
+            rows = (results.item(row) for row in range(results.count()))
+            return [row.data(Qt.ItemDataRole.UserRole).hit.item.path for row in rows]
+
+        self.window.set_scope(folder)
+        self.assertNotIn("excluded", chip.text())  # Unknown until it has been searched.
+        self.assertEqual(
+            search("", TaskCategory.EXPLORER),
+            [folder / "out", folder / ".nobackup", folder / "build.log"],
+        )
+        self.assertIn(" · excluded", chip.text())
+        self.assertIn("subfolders are not searched", chip.toolTip())
+        self.assertIn("this folder only (excluded)", messages.status.text())
+        self.assertEqual(search("*jpg", TaskCategory.EXPLORER), [])
+        self.assertIn("No matches directly in oa-26.", messages.empty.text())
+        self.assertIn("excluded", messages.empty.text())
+
+        self.window.set_scope(self.root)
+        search("report", TaskCategory.EXPLORER)
+        self.assertNotIn("excluded", chip.text())
+        self.assertNotIn("excluded", messages.empty.text())
+
+        self.window.set_scope(None)
+        self.assertTrue(search(f"{folder}\\", TaskCategory.NAVIGATION))
+        self.assertIn("this folder only (excluded)", messages.status.text())
+        self.assertIn("subfolders are not searched", messages.status.toolTip())
+        search("oa-26 type:file", TaskCategory.SEARCH)
+        self.assertNotIn("this folder", messages.status.text())
+        search(f'in:"{folder}" build', TaskCategory.EXPLORER)
+        self.assertIn("this folder only (excluded)", messages.status.text())
+
+        # The Explorer bar's narrow footer says it only where the chip names another folder.
+        self.window.present(scope=folder, near=(0, 0, 1000, 800), explorer_view=(11, 22))
+        search("build", TaskCategory.EXPLORER)
+        self.assertIn("excluded", chip.text())
+        self.assertNotIn("this folder", messages.status.text())
+        self.window.present(scope=self.root, near=(0, 0, 1000, 800), explorer_view=(11, 22))
+        search(f"{folder}\\", TaskCategory.NAVIGATION)
+        self.assertNotIn("excluded", chip.text())
+        self.assertIn("this folder only (excluded)", messages.status.text())
+
     def test_explorer_typing_opens_live_folder_in_original_window_on_one_click(self):
         self.window.hide()
         folder = self.root / "toolbox-cli"
@@ -263,7 +318,9 @@ class ExplorerFlowTest(LauncherTest):
         self.controller.settings = replace(
             self.controller.settings, menu_commands=(EXPLORER_TERMINAL,)
         )
-        with patch.object(self.controller.search.service, "search", return_value=[direct, deeper]):
+        with patch.object(
+            self.controller.search.service, "outcome", return_value=SearchOutcome([direct, deeper])
+        ):
             self.window.present(text="wt", scope=self.root, explorer_view=(11, 22))
             self.controller.search.run()
             self.tasks.finish(TaskCategory.EXPLORER)
@@ -308,7 +365,9 @@ class ExplorerFlowTest(LauncherTest):
         self.controller.settings = replace(
             self.controller.settings, menu_commands=(EXPLORER_TERMINAL,)
         )
-        with patch.object(self.controller.search.service, "search", return_value=[]):
+        with patch.object(
+            self.controller.search.service, "outcome", return_value=SearchOutcome([])
+        ):
             for options in (
                 {},
                 {"scope": self.root},
@@ -347,7 +406,9 @@ class ExplorerFlowTest(LauncherTest):
         path.touch()
         file = SearchHit(CatalogItem(path, ItemKind.FILE), 100, "fixture")
         self.controller.settings = replace(self.controller.settings, menu_commands=(claude,))
-        with patch.object(self.controller.search.service, "search", return_value=[file]) as search:
+        with patch.object(
+            self.controller.search.service, "outcome", return_value=SearchOutcome([file])
+        ) as search:
             self.window.present(text="cud", scope=self.root, explorer_view=(11, 22))
             self.controller.search.run()
             self.tasks.finish(TaskCategory.EXPLORER)
@@ -374,7 +435,9 @@ class ExplorerFlowTest(LauncherTest):
         self.controller.settings = replace(
             self.controller.settings, menu_commands=(EXPLORER_TERMINAL,)
         )
-        with patch.object(self.controller.search.service, "search", return_value=[]):
+        with patch.object(
+            self.controller.search.service, "outcome", return_value=SearchOutcome([])
+        ):
             self.window.present(text="wt", scope=self.root, explorer_view=(11, 22))
             self.controller.search.run()
             job = self.tasks.jobs[-1]
@@ -394,7 +457,7 @@ class ExplorerFlowTest(LauncherTest):
             self.controller.settings, menu_commands=(EXPLORER_TERMINAL, codex)
         )
         with (
-            patch.object(self.controller.search.service, "search", return_value=[]),
+            patch.object(self.controller.search.service, "outcome", return_value=SearchOutcome([])),
             patch.object(self.controller.actions, "run_folder_command") as run,
         ):
             self.window.present(text="wt", scope=self.root, explorer_view=(11, 22))
@@ -418,7 +481,9 @@ class ExplorerFlowTest(LauncherTest):
             self.controller.settings, menu_commands=(EXPLORER_TERMINAL,)
         )
         with (
-            patch.object(self.controller.search.service, "search", return_value=[file]),
+            patch.object(
+                self.controller.search.service, "outcome", return_value=SearchOutcome([file])
+            ),
             patch.object(self.controller.actions, "run_folder_command") as run,
         ):
             self.window.present(text="wt", scope=self.root)

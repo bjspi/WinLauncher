@@ -30,6 +30,7 @@ from winlauncher.platform.gesture import ViewKind
 from winlauncher.plugins.host import ItemMenu
 from winlauncher.plugins.search import PluginHit
 from winlauncher.search.commands import CommandHit
+from winlauncher.search.folder_only import FolderOnly
 from winlauncher.search.query import SearchQuery
 from winlauncher.search.query_parser import without_type_filter
 from winlauncher.search.ranking import SearchHit
@@ -37,7 +38,7 @@ from winlauncher.search.syntax_help import SyntaxTip
 from winlauncher.ui.bar_focus import BarFocus
 from winlauncher.ui.bar_geometry import SHADOW_MARGIN, BarGeometry
 from winlauncher.ui.bar_input import BarInput
-from winlauncher.ui.bar_messages import BarMessages, bar_label
+from winlauncher.ui.bar_messages import BarMessages, bar_label, folder_only_explanation
 from winlauncher.ui.bar_placement import MIN_WIDTH, BarPlacement
 from winlauncher.ui.bar_preview import BarPreview
 from winlauncher.ui.bar_widgets import CalculationRow, ElidedLabel, KindFilters
@@ -68,7 +69,14 @@ SURFACE_RADIUS = 10  # Matches QFrame#surface in the theme.
 
 
 HINT_SPACING = 8  # Between the shortcut hint and the kind filter buttons.
+# The scope chip's whole text, which leaves room for the query at the bar's minimum width.
+SCOPE_TEXT_WIDTH = 210
+EXPLORER_SCOPE_TEXT_WIDTH = 160
 PLACEHOLDER = "Search apps, files and folders · ? for filters"
+
+
+def _scope_text(name: str, note: str) -> str:
+    return f"in {name}{note}   ✕"
 
 
 def _paint_soft_shadow(painter: QPainter, surface: QRectF) -> None:
@@ -130,6 +138,8 @@ class LauncherWindow(QWidget):
         # Width and position of the launcher bar; the Explorer bar docks to its window.
         self.placement = placement or BarPlacement(parent=self)
         self.scope: Path | None = None
+        # Set while the shown search leaves out the subfolders of its folder.
+        self.folder_only: FolderOnly | None = None
         self.kind: ItemKind | None = None
         self.filters = KindFilters(self)
         self.filters.chosen.connect(self.set_kind)
@@ -402,18 +412,23 @@ class LauncherWindow(QWidget):
         query: SearchQuery | None = None,
         missing: frozenset[Path] = frozenset(),
         content_search: str | None = None,
+        folder_only: FolderOnly | None = None,
     ) -> None:
         """Show new results; keep the selected target only when the query is unchanged.
 
         `query` is the file search behind the catalog hits; it drives the name
         highlighting and the size and date details. `missing` files are shown
         dimmed. Without hits, `content_search` is offered as the next query.
+        `folder_only` tells that the search left out its folder's subfolders.
 
         A refresh of the same query that shows the same rows changes nothing, not
         even the search time: a constantly changing folder refreshes the shown
         query every few seconds, and redrawing it each time would flicker.
         """
         previous = self.selected_row() if preserve_selection else None
+        same_folders = folder_only == self.folder_only
+        self.folder_only = folder_only
+        self._label_scope()
         self.delegate.terms = query.terms if query is not None else ()
         rows = with_result_separators(
             [
@@ -427,15 +442,16 @@ class LauncherWindow(QWidget):
             ]
         )
         with self.interaction.replacing_results():
-            if not self.results.update_rows(
+            changed = self.results.update_rows(
                 rows,
                 previous,
                 select=not self.calculation_row.selected,
                 preserve_scroll=preserve_selection,
-            ):
-                return
-        self.interaction.follow_in_explorer(direct_only=True)
-        self.messages.show_summary(len(hits), elapsed_ms, content_search)
+            )
+        if changed:
+            self.interaction.follow_in_explorer(direct_only=True)
+        if changed or not same_folders:
+            self.messages.show_summary(len(hits), elapsed_ms, content_search)
 
     def clear_results(self) -> None:
         with self.interaction.replacing_results():
@@ -488,18 +504,37 @@ class LauncherWindow(QWidget):
 
     def show_scope(self, folder: Path | None) -> None:
         self.scope = folder
-        if folder is None:
-            self.clear_scope.hide()
+        self.folder_only = None  # Known once the folder has been searched.
+        self._label_scope()
+        self.clear_scope.setVisible(folder is not None)
+
+    def _label_scope(self) -> None:
+        """Name the scope folder on its chip, and say if its subfolders are left out."""
+        if (folder := self.scope) is None:
             return
-        name = self.clear_scope.fontMetrics().elidedText(
+        only = self.folder_only
+        if only is not None and only.folder != folder:
+            only = None  # A typed path or `in:` went to another folder.
+        excluded = only is not None and only.excluded
+        note = " · excluded" if excluded else ""
+        metrics = self.clear_scope.fontMetrics()
+        width = EXPLORER_SCOPE_TEXT_WIDTH if self.explorer_mode else SCOPE_TEXT_WIDTH
+        name = metrics.elidedText(
             folder.name or str(folder),
             Qt.TextElideMode.ElideMiddle,
-            110 if self.explorer_mode else 220,
+            width - metrics.horizontalAdvance(_scope_text("", note)),
         )
-        self.clear_scope.setText(f"in {name}   ✕")
-        keys = "" if self.explorer_mode else "\nShift+Tab: parent folder · Backspace: everywhere"
-        self.clear_scope.setToolTip(f"Searching in {folder}. Click to search everywhere.{keys}")
-        self.clear_scope.show()
+        self.clear_scope.setText(_scope_text(name, note))
+        lines = [f"Searching in {folder}. Click to search everywhere."]
+        if only is not None:
+            lines.append(folder_only_explanation(only))
+        if not self.explorer_mode:
+            lines.append("Shift+Tab: parent folder · Backspace: everywhere")
+        self.clear_scope.setToolTip("\n".join(lines))
+        if self.clear_scope.property("excluded") != excluded:
+            self.clear_scope.setProperty("excluded", excluded)
+            self.clear_scope.style().unpolish(self.clear_scope)
+            self.clear_scope.style().polish(self.clear_scope)
 
     # Window placement -----------------------------------------------------------
 

@@ -8,10 +8,23 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QObject, Qt
 from PySide6.QtWidgets import QLabel
 
+from winlauncher.search.folder_only import FolderOnly, FolderOnlyReason
+
 if TYPE_CHECKING:
     from winlauncher.ui.window import LauncherWindow
 
 NO_MATCHES = "No matches. Try a shorter name, another spelling or fewer filters."
+
+
+def folder_only_explanation(only: FolderOnly) -> str:
+    """Why the search leaves out the subfolders of its folder, and what to do about it."""
+    match only.reason:
+        case FolderOnlyReason.EXCLUDED:
+            return "The folder is excluded, so its subfolders are not searched."
+        case FolderOnlyReason.NOT_INDEXED:
+            return "Nothing below this folder is indexed."
+        case FolderOnlyReason.TYPED_PATH:
+            return f'A typed path lists one folder. in:"{only.folder}" adds indexed subfolders.'
 
 
 def bar_label(name: str) -> QLabel:
@@ -66,17 +79,13 @@ class BarMessages(QObject):
         self.bar.show_results_area(False)
 
     def show_summary(self, count: int, elapsed_ms: float, content_search: str | None) -> None:
-        """How many results there are; without any, `content_search` is offered."""
+        """How many results there are; without any, `content_search` is offered.
+
+        Both say so if the search left out its folder's subfolders.
+        """
         self.content_search = None if count else content_search
-        if self.content_search is None:
-            self.empty.setTextFormat(Qt.TextFormat.PlainText)
-            self.empty.setText(NO_MATCHES)
-        else:
-            self.empty.setTextFormat(Qt.TextFormat.RichText)
-            self.empty.setText(
-                f'No matching names. <a href="contents">Search inside files</a> (Enter):'
-                f" {escape(self.content_search)}"
-            )
+        only = self.bar.folder_only
+        self._say_no_matches(only)
         # An empty query without history stays a bare search bar.
         self.empty.setVisible(
             not count
@@ -85,11 +94,37 @@ class BarMessages(QObject):
         )
         noun = "result" if count == 1 else "results"
         status = f"{count} {noun}  ·  {elapsed_ms:.0f} ms"
-        if not self.bar.explorer_mode:
-            status += f"  ·  {self.catalog_count:,} indexed"
+        if searched := self._searched(only):
+            status += f"  ·  {searched}"
         self.status.setText(status if count else "")
+        self.status.setToolTip(folder_only_explanation(only) if only is not None else "")
         self.status.setVisible(bool(count))
         self.bar.show_results_area(bool(count))
+
+    def _say_no_matches(self, only: FolderOnly | None) -> None:
+        place = f" directly in {only.folder.name or only.folder}" if only is not None else ""
+        reason = folder_only_explanation(only) if only is not None else ""
+        if self.content_search is not None:
+            self.empty.setTextFormat(Qt.TextFormat.RichText)
+            offer = (
+                f'No matching names{escape(place)}. <a href="contents">Search inside files</a>'
+                f" (Enter): {escape(self.content_search)}"
+            )
+            self.empty.setText(f"{offer}<br>{escape(reason)}" if reason else offer)
+            return
+        self.empty.setTextFormat(Qt.TextFormat.PlainText)
+        self.empty.setText(f"No matches{place}. {reason}" if reason else NO_MATCHES)
+
+    def _searched(self, only: FolderOnly | None) -> str:
+        """What the results come from: the whole catalog or a single folder.
+
+        The Explorer bar's narrow footer leaves it out where its chip tells already.
+        """
+        if self.bar.explorer_mode and (only is None or only.folder == self.bar.scope):
+            return ""
+        if only is None:
+            return f"{self.catalog_count:,} indexed"
+        return "this folder only (excluded)" if only.excluded else "this folder only"
 
     def search_contents(self, *_link) -> None:
         """Replace the query with the offered content search, which runs at once."""

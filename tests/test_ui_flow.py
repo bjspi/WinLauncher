@@ -28,6 +28,7 @@ from winlauncher.platform.changes import FileChange, FolderChange, WatchFailed, 
 from winlauncher.platform.gesture import InputUnavailable, ShowRequested
 from winlauncher.search.query_parser import parse_query
 from winlauncher.search.ranking import SearchHit
+from winlauncher.search.service import SearchOutcome
 from winlauncher.search.syntax_help import SyntaxTip
 from winlauncher.ui.bar_geometry import _logical_rect
 from winlauncher.ui.controller import LauncherController
@@ -149,9 +150,10 @@ class SearchFlowTest(LauncherTest):
         found = {"cmd": [old_app], "regedit": [new_app], "notes": [document]}
 
         def search(query, *_args, **_kwargs):
-            return [SearchHit(item, 900, "Exact name") for item in found[query.terms[0]]]
+            hits = [SearchHit(item, 900, "Exact name") for item in found[query.terms[0]]]
+            return SearchOutcome(hits)
 
-        patch.object(self.controller.search.service, "search", side_effect=search).start()
+        patch.object(self.controller.search.service, "outcome", side_effect=search).start()
         elevate = patch.object(self.controller.actions, "run_as_administrator").start()
         keys = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
         self.window.set_menu_commands(
@@ -187,7 +189,7 @@ class SearchFlowTest(LauncherTest):
         terminal = MenuCommand("Terminal", "wt", shortcut="Ctrl+Shift")
         viewer = MenuCommand("View", "view", folders=False, files=True, shortcut="Ctrl+Alt")
         self.window.set_menu_commands((terminal, viewer))
-        search = patch.object(self.controller.search.service, "search").start()
+        search = patch.object(self.controller.search.service, "outcome").start()
         run = patch.object(self.controller.actions, "run_command").start()
         elevate = patch.object(self.controller.actions, "run_as_administrator").start()
         for item, command, modifier, key in (
@@ -200,7 +202,7 @@ class SearchFlowTest(LauncherTest):
             old = CatalogItem(self.root / "old.exe", ItemKind.APP)
             self.window.set_results([SearchHit(old, 100, "Fixture")], 1)
             self.window.query.setText(item.path.name)
-            search.return_value = [SearchHit(item, 100, "Fixture")]
+            search.return_value = SearchOutcome([SearchHit(item, 100, "Fixture")])
             QTest.keyClick(self.window.query, key, ctrl | modifier)
             self.assertIsNotNone(self.controller.search.pending)
             self.tasks.finish(TaskCategory.SEARCH)
@@ -215,7 +217,9 @@ class SearchFlowTest(LauncherTest):
         self.controller.settings = replace(self.controller.settings, websites=(site,))
         (self.root / "az Book.txt").touch()
         local = SearchHit(CatalogItem(self.root / "az Book.txt", ItemKind.FILE), 900, "Exact name")
-        search = patch.object(self.controller.search.service, "search", return_value=[local])
+        search = patch.object(
+            self.controller.search.service, "outcome", return_value=SearchOutcome([local])
+        )
         search = search.start()
         self.window.query.setText("az old")
         self.controller.search.run()
@@ -309,7 +313,9 @@ class SearchFlowTest(LauncherTest):
             parse_query("x"), self.controller.settings, threading.Event()
         )
         self.assertEqual(results.missing, frozenset())
-        with patch.object(self.controller.search.service, "search", return_value=[gone, kept]):
+        with patch.object(
+            self.controller.search.service, "outcome", return_value=SearchOutcome([gone, kept])
+        ):
             results = self.controller.search._work(
                 parse_query("x"), self.controller.settings, threading.Event()
             )
@@ -718,7 +724,9 @@ class SearchFlowTest(LauncherTest):
     def test_start_list_is_prefetched_while_hidden_and_shown_at_once(self):
         recent = SearchHit(CatalogItem(self.root / "recent.txt", ItemKind.FILE), 100, "Recent")
         (self.root / "recent.txt").touch()
-        with patch.object(self.controller.search.service, "search", return_value=[recent]):
+        with patch.object(
+            self.controller.search.service, "outcome", return_value=SearchOutcome([recent])
+        ):
             self.window.query.setText("old query")
             self.controller.search.run()
             self.tasks.finish(TaskCategory.SEARCH)

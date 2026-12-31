@@ -14,6 +14,7 @@ apart from their metadata, which never triggers a download.
 from __future__ import annotations
 
 import os
+import stat
 import threading
 import time
 from collections.abc import Callable
@@ -24,6 +25,7 @@ from pathlib import Path
 import win32api
 import win32file
 
+from winlauncher.catalog import long_paths
 from winlauncher.catalog.model import path_key
 
 DRIVE_PROBE_TIMEOUT_S = 2.0
@@ -132,6 +134,24 @@ def unavailable_message(path: Path, state: DriveState) -> str:
     if state is DriveState.UNRESPONSIVE:
         return f"{path.anchor} does not respond. Check the network or drive connection."
     return f"{path.anchor} is not connected."
+
+
+def unreadable(path: Path, error: OSError) -> ValueError:
+    """The user-facing error for a file or folder that exists but cannot be read."""
+    return ValueError(f"Cannot read {path}: {error.strerror or error}")
+
+
+def is_folder(path: Path) -> bool:
+    """Whether `path` is an existing folder; ask only on a drive that answers.
+
+    Raises `unreadable` if access is denied, which `os.path.isdir` reports as missing.
+    """
+    try:
+        return stat.S_ISDIR(long_paths.stat(path).st_mode)
+    except PermissionError as error:
+        raise unreadable(path, error) from error
+    except OSError:  # Missing, or no valid name such as `*.jpg`.
+        return False
 
 
 def is_online_only(info: os.stat_result) -> bool:

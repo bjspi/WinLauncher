@@ -78,6 +78,7 @@ class ThemeTest(unittest.TestCase):
                 (palette.status, palette.surface),
                 (palette.faint, palette.surface),
                 (palette.muted, palette.selected),  # Ctrl+N on the selected row.
+                (palette.exclusion, palette.exclusion_background),  # An excluded scope.
             ):
                 with self.subTest(text=text, background=background):
                     self.assertGreaterEqual(contrast(text, background), READABLE_CONTRAST)

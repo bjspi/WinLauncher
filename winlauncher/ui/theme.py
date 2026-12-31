@@ -258,6 +258,8 @@ QToolButton#pinButton:checked { background: $scope; }
 QToolButton#pinButton:focus { border-color: $accent; }
 QToolButton#scope { background: $scope; color: $scope_text; border: 1px solid transparent; border-radius: 11px; padding: 3px 10px; font-size: 9pt; }
 QToolButton#scope:hover { background: $scope_hover; }
+QToolButton#scope[excluded="true"] { background: $exclusion_background; color: $exclusion; }
+QToolButton#scope[excluded="true"]:hover { border-color: $exclusion; }
 QToolButton#scope:focus { border-color: $accent; }
 QToolButton#scope[explorer="true"] { padding: 2px 6px; font-size: 8pt; }
 QToolButton#kindFilter { background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 4px 7px; }

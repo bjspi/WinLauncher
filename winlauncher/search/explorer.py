@@ -90,6 +90,11 @@ def _modified(folder: Path) -> int | None:
 
 
 def _read_directory(folder: Path, cancel: threading.Event | None) -> tuple[list[Candidate], bool]:
+    """The folder's entries, and whether every one of them could be read.
+
+    Raises ValueError with a user-facing message if the folder cannot be listed: an
+    empty result would claim that nothing in it matches.
+    """
     candidates = []
     complete = True
     try:
@@ -108,7 +113,7 @@ def _read_directory(folder: Path, cancel: threading.Event | None) -> tuple[list[
                 except OSError:
                     complete = False
                     logger.debug("Explorer entry unavailable: %s", entry.path, exc_info=True)
-    except OSError:
-        complete = False
+    except OSError as error:
         logger.warning("Explorer directory unavailable: %s", folder, exc_info=True)
+        raise storage.unreadable(folder, error) from error
     return candidates, complete

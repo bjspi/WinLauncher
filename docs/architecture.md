@@ -54,6 +54,7 @@ flowchart TD
 | `search/memory_index.py` | What the Rust memory index loads and the candidate plans it evaluates |
 | `search/service.py` | Streaming candidates into a bounded best-hits heap |
 | `search/explorer.py` | Live directory reads and a local listing shared by consecutive keystrokes |
+| `search/folder_only.py` | Whether a search sees only one folder's own entries, and why |
 | `catalog/analysis.py` | Where the catalog piles up unopened entries, and suggestions to thin it out |
 | `search/syntax_help.py` | `?` queries: the search syntax and the user's keywords as help rows |
 | `search/commands.py` | Explorer tool hits bound to their folder, title/alias matching and ranking |
@@ -267,8 +268,16 @@ learned items through the path identity index.
 
 The window's scope chip, set by an Explorer session or by Tab on a folder row,
 always produces an `explorer` query: live direct entries first, then catalog
-matches below (`SearchService._search_explorer_folder`). The window owns the
-keys and the chip; `ui/search_session.py` only reads `window.scope`.
+matches below (`SearchService._search_live_folder`). The window owns the
+keys and the chip; `ui/search_session.py` only reads `window.scope`. `in:` takes the
+same way when the catalog cannot answer for its folder, so every search in a folder runs
+on the Explorer pool.
+
+All live listings share one exclusion rule, `ExclusionPolicy.allows_listed`. Whether a
+search leaves out its folder's subfolders, and why, is decided once per search by
+`search/folder_only.py` on the worker, since it probes marker files. The answer also
+skips the pointless catalog pass, and `SearchOutcome` carries it with the hits to the
+chip, the footer and the no-matches message.
 
 A dedicated Explorer pool keeps a stalled directory read out of the catalog
 search queue. Each search service can reuse one local listing. It checks the
@@ -315,9 +324,10 @@ Absolute paths and explicit environment/home shortcuts are handled first by
 `search/navigation.py`. `query_parser._navigation_target` decides syntactically,
 for parsing and syntax highlighting alike, whether the input is one navigation
 path. Exact targets are read without enumerating their parent; browsing and
-prefix completion enumerate only one directory, with the existing exclusion,
-priority/ranking rules and result limits. No catalog or Rust candidate read is
-needed. Navigation runs on its own `NAVIGATION` worker pool, and
+prefix completion enumerate only one directory, with the existing
+priority/ranking rules and result limits. Exclusions apply only to the entries of a
+listed folder, never to what was typed.
+No catalog or Rust candidate read is needed. Navigation runs on its own `NAVIGATION` worker pool, and
 `storage.drive_state` waits only a bounded time for a drive or share root on a
 daemon thread, so a dead network share delays neither catalog searches nor a
 worker for long.

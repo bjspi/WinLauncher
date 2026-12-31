@@ -32,6 +32,7 @@ from winlauncher.plugins.api import Plugin, PluginError
 from winlauncher.plugins.host import PluginHost, PluginSearch
 from winlauncher.plugins.search import PluginQuery, configured_keyword, merge_hits, plugin_query
 from winlauncher.search.commands import CommandHit, search_commands
+from winlauncher.search.folder_only import FolderOnly
 from winlauncher.search.native_engine import native_availability
 from winlauncher.search.query import SearchQuery
 from winlauncher.search.query_parser import parse_query
@@ -67,6 +68,7 @@ class SearchResults:
     missing: frozenset[Path] = field(default_factory=frozenset)
     command_folder: Path | None = None
     problem: str = ""  # Why a live plugin found nothing, such as being signed out.
+    folder_only: FolderOnly | None = None  # The search left out this folder's subfolders.
 
 
 @dataclass(frozen=True, slots=True)
@@ -399,6 +401,7 @@ class SearchSession(QObject):
         hits: list[LauncherHit] = []
         limit = settings.max_results
         plugins = PluginSearch()
+        only = None
         if isinstance(query, HelpQuery):
             plugin_tips = self.plugins.tips(settings.plugins) if self.plugins is not None else []
             keywords = self._plugin_keywords(settings)
@@ -416,7 +419,8 @@ class SearchSession(QObject):
         elif isinstance(query, WebsiteQuery):
             hits.append(query.target())
         if (files := _file_query(query)) is not None:
-            found = self.service.search(files, settings, cancel=cancel)
+            outcome = self.service.outcome(files, settings, cancel=cancel)
+            found, only = outcome.hits, outcome.folder_only
             # Only a plain search adds every plugin; a keyword already named one.
             if isinstance(query, SearchQuery):
                 plugins = self._search_plugins(files, settings, cancel)
@@ -436,7 +440,9 @@ class SearchSession(QObject):
             cancel.is_set(),
             plugins.summary(),
         )
-        return SearchResults(hits, elapsed_ms, _missing_files(hits), command_folder)
+        return SearchResults(
+            hits, elapsed_ms, _missing_files(hits), command_folder, folder_only=only
+        )
 
     def _plugin_keywords(self, settings: Settings) -> dict[str, str]:
         """Each enabled plugin keyword and the plugin it searches, for the syntax help."""
@@ -508,6 +514,7 @@ class SearchSession(QObject):
             query=terms,
             missing=result.missing,
             content_search=offer,
+            folder_only=result.folder_only,
         )
 
     def _failed(self, cancel: threading.Event, message: str) -> None:
@@ -530,12 +537,12 @@ def _file_query(query: LauncherQuery) -> SearchQuery | None:
 
 
 def _task_category(query: LauncherQuery) -> TaskCategory:
-    """Direct navigation may wait for a network share, and a live plugin for its
-    server, so each has its own workers."""
+    """Direct navigation and a search in a folder may wait for a network share, and a
+    live plugin for its server, so each has its own workers."""
     if isinstance(query, PluginQuery) and query.live:
         return TaskCategory.LIVE_SEARCH
     files = _file_query(query)
-    if files is not None and files.explorer:
+    if files is not None and files.scope is not None:
         return TaskCategory.EXPLORER
     navigates = files is not None and files.navigation is not None
     return TaskCategory.NAVIGATION if navigates else TaskCategory.SEARCH

@@ -1,8 +1,9 @@
-"""Absolute paths and home/environment shortcuts browse while preserving exclusions."""
+"""Absolute paths and home/environment shortcuts browse, even inside excluded folders."""
 
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 import threading
 import unittest
@@ -11,9 +12,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from winlauncher.catalog import storage
+from winlauncher.catalog.indexer import CatalogIndexer
 from winlauncher.catalog.model import ItemKind
-from winlauncher.catalog.priority import NamePriority
+from winlauncher.catalog.priority import ExtensionPriority, NamePriority
 from winlauncher.catalog.store import CatalogStore
+from winlauncher.search.folder_only import FolderOnly, FolderOnlyReason
 from winlauncher.search.navigation import FolderNames
 from winlauncher.search.query_parser import parse_query
 from winlauncher.search.service import SearchService
@@ -258,7 +261,7 @@ class PathNavigationTest(unittest.TestCase):
         self.service = SearchService(self.service.store)
         self.assertEqual(self.paths("shell:sta"), [])
 
-    def test_navigation_honors_exclusions_markers_priorities_and_type(self):
+    def test_listing_a_folder_honors_exclusions_priorities_and_type(self):
         (self.home / "Report.LNK").touch()
         for pattern in DEFAULT_EXCLUDED_PATTERNS:
             if not any(c in pattern for c in "*?["):
@@ -267,17 +270,14 @@ class PathNavigationTest(unittest.TestCase):
         paths = self.paths("~/")
         self.assertIn(self.toolbox, paths)
         self.assertNotIn(self.home / "Report.LNK", paths)
-        self.assertEqual(self.paths("~/Report.LNK"), [])
+        self.assertEqual(self.paths("~/Report.LNK"), [self.home / "Report.LNK"])
+        # Folders always show, as in Explorer; their contents stay out of the index.
         for name in (".mypy_cache", ".ruff_cache", "__pycache__", ".pylint.d", ".pytype"):
-            self.assertNotIn(self.home / name, paths)
-            self.assertEqual(self.paths(f"~/{name}"), [])
-            with patch(
-                "winlauncher.search.navigation.os.scandir",
-                side_effect=AssertionError("Excluded subtree must not be read"),
-            ):
-                self.assertEqual(self.paths(f"~/{name}/"), [])
+            self.assertIn(self.home / name, paths)
+            self.assertEqual(self.paths(f"~/{name}"), [self.home / name])
+            self.assertEqual(self.paths(f"~/{name}/"), [self.home / name])
         (self.toolbox / ".nobackup").touch()
-        self.assertEqual(self.paths("~/.toolbox"), [])
+        self.assertIn(self.toolbox, self.paths("~/"))
         settings = replace(
             self.settings, name_priorities=(NamePriority("notes", search_priority="ignored"),)
         )
@@ -310,27 +310,203 @@ class PathNavigationTest(unittest.TestCase):
         self.service.store.set_favorite(self.toolbox, False)
         self.assertFalse(self.service.search(query, self.settings)[0].item.pinned)
 
-    def test_absolute_navigation_honors_exclusions_markers_and_priorities(self) -> None:
-        excluded = self.home / "__pycache__"
-        excluded.mkdir()
-        (excluded / "module.pyc").touch()
-        with patch(
-            "winlauncher.search.navigation.long_paths.scandir",
-            side_effect=AssertionError("Excluded subtree must not be read"),
-        ):
-            self.assertEqual(self.paths(str(excluded) + os.sep), [])
-        with patch(
-            "winlauncher.search.navigation._item",
-            side_effect=AssertionError("An excluded target must not be read"),
-        ):
-            self.assertEqual(self.paths(str(excluded / "module.pyc")), [])
+    def excluded_project(self) -> tuple[Path, dict[str, Settings]]:
+        """A folder below `.toolbox`, and settings that exclude it in one way each.
+
+        The marker has its own name, so it is only a marker for the "marker" settings.
+        """
+        project = self.toolbox / "oa-26"
+        (project / "out" / "__pycache__").mkdir(parents=True)
+        (project / ".git").mkdir()
+        for name in ("build.log", "Report.lnk", "out/build.log"):
+            (project / name).touch()
+        (self.toolbox / ".private").touch()
+        plain = replace(self.settings, excluded_patterns=("*.lnk",))
+        return project, {
+            "marker": replace(plain, marker_files=(".private",)),
+            "path": replace(plain, excluded_paths=(str(self.toolbox),)),
+            "pattern": replace(plain, excluded_patterns=("*.lnk", ".toolbox")),
+        }
+
+    def test_typed_paths_show_inside_excluded_folders(self) -> None:
+        project, exclusions = self.excluded_project()
+        for reason, settings in exclusions.items():
+            with self.subTest(excluded_by=reason):
+                self.assertEqual(self.paths(str(project), settings=settings), [project])
+                self.assertEqual(
+                    self.paths(str(project / "buil"), settings=settings), [project / "build.log"]
+                )
+                self.assertEqual(
+                    self.paths(str(self.home / ".tool"), settings=settings), [self.toolbox]
+                )
+                self.assertIn(project, self.paths("%DEVTOOLS%\\", settings=settings))
+                self.assertEqual(self.paths("%DEVTOOLS%", settings=settings), [self.toolbox])
+
+    def test_every_way_into_an_excluded_folder_shows_the_same_entries(self) -> None:
+        project, exclusions = self.excluded_project()
+        # The catalog still lists the folder from before it was excluded.
+        CatalogIndexer(self.service.store).scan(
+            replace(self.settings, roots=(str(self.home),), excluded_patterns=())
+        )
+        self.assertTrue(self.service.store.has_entries_within(project / "out"))
+        entries = {project / ".git", project / "out", project / "build.log"}
+        chip = replace(parse_query("", project), explorer=True)
+        for reason, settings in exclusions.items():
+            with self.subTest(excluded_by=reason):
+                typed = self.service.outcome(parse_query(str(project) + os.sep), settings)
+                self.assertEqual(typed.hits[0].item.path, project)
+                self.assertEqual({hit.item.path for hit in typed.hits[1:]}, entries)
+                for query in (chip, parse_query(f'in:"{project}"')):
+                    found = self.service.outcome(query, settings)
+                    self.assertEqual({hit.item.path for hit in found.hits}, entries)
+                    self.assertEqual(found.folder_only, typed.folder_only)
+                self.assertEqual(typed.folder_only, FolderOnly(project, FolderOnlyReason.EXCLUDED))
+                self.assertEqual(
+                    self.paths(f'in:"{project}" *.log', settings=settings), [project / "build.log"]
+                )
+
+    def test_a_listing_shows_low_priority_entries_like_the_scope_chip(self) -> None:
+        backups = self.home / "Backups"
+        backups.mkdir()
+        old = [backups / f"{name}.bak" for name in ("a", "b")]
+        for path in old:
+            path.touch()
+        low = replace(self.settings, extension_priorities=(ExtensionPriority("bak", 0, "low"),))
+        chip = replace(parse_query("", backups), explorer=True)
+        self.assertEqual([hit.item.path for hit in self.service.search(chip, low)], old)
+        self.assertEqual(self.paths(f"{backups}\\", settings=low), [backups, *old])
+        # An ordinary entry hides them in both, and never the typed folder itself.
+        (backups / "new.txt").touch()
+        self.service.explorer.clear()
+        low = replace(low, name_priorities=(NamePriority("Backups", 0, "low"),))
+        self.assertEqual(
+            [hit.item.path for hit in self.service.search(chip, low)], [backups / "new.txt"]
+        )
+        self.assertEqual(self.paths(f"{backups}\\", settings=low), [backups, backups / "new.txt"])
+
+    def test_a_search_tells_when_it_leaves_out_subfolders(self) -> None:
+        work = self.home / "Work"
+        (work / "2026").mkdir(parents=True)
+        (work / "2026" / "plan.txt").touch()
+        (work / "notes.txt").touch()
+        elsewhere = self.home / "Elsewhere"
+        elsewhere.mkdir()
         (self.toolbox / ".nobackup").touch()
-        self.assertEqual(self.paths(str(self.toolbox)), [])
-        self.assertNotIn(self.toolbox, self.paths(str(self.home) + os.sep))
-        self.assertEqual(self.paths("%DEVTOOLS%\\"), [])
-        # Asked for by name, the excluded folder itself still shows; its contents do not.
-        self.assertEqual(self.paths("%DEVTOOLS%"), [self.toolbox])
-        self.assertEqual(self.paths("%devtool"), [self.toolbox])
+        settings = replace(self.settings, roots=(str(work),))
+        CatalogIndexer(self.service.store).scan(settings)
+        excluded, not_indexed, typed_path = FolderOnlyReason
+
+        for text, expected in (
+            ("plan", None),
+            (f'plan in:"{work}"', None),
+            (f'plan in:"{self.home}\\Missing"', None),
+            (f'plan in:"{self.toolbox}"', excluded),
+            (f'plan in:"{elsewhere}"', not_indexed),
+            (f"{work}\\", typed_path),
+            (f"{work}\\pla", typed_path),
+            (f"{self.toolbox}\\", excluded),
+            ("%DEVTOOLS%\\", excluded),
+            (f"{elsewhere}\\", not_indexed),
+            # An exact target and folder names list no folder.
+            (str(work), None),
+            ("%DEVTOOLS%", None),
+            ("%dev", None),
+            (f"{self.home}\\Missing\\", None),
+            (f"{self.home}\\Missing\\name", None),
+        ):
+            with self.subTest(text=text):
+                only = self.service.outcome(parse_query(text), settings).folder_only
+                self.assertEqual(only.reason if only is not None else None, expected)
+
+    def test_a_folder_search_reports_drives_and_folders_it_cannot_read(self) -> None:
+        share = Path(r"\\server\share\projects")
+        query = parse_query("report", share)
+        chip = replace(query, explorer=True)
+        with (
+            patch.object(storage, "drive_state", return_value=storage.DriveState.UNRESPONSIVE),
+            patch(
+                "winlauncher.catalog.exclusions.long_paths.stat",
+                side_effect=AssertionError("A dead share must not be asked for markers"),
+            ),
+        ):
+            for folder_query in (query, chip):
+                with self.assertRaisesRegex(OSError, "does not respond"):
+                    self.service.search(folder_query, self.settings)
+        # A disconnected drive still has its catalog entries; a live listing has none.
+        archive = self.home / "Archive"
+        archive.mkdir()
+        (archive / "report.txt").touch()
+        CatalogIndexer(self.service.store).scan(replace(self.settings, roots=(str(archive),)))
+        shutil.rmtree(archive)
+        with patch.object(storage, "drive_state", return_value=storage.DriveState.MISSING):
+            hits = self.service.search(parse_query("report", archive), self.settings)
+            self.assertEqual([hit.item.path for hit in hits], [archive / "report.txt"])
+            for live in (chip, parse_query(f"{archive}\\")):
+                with self.assertRaisesRegex(OSError, "not connected"):
+                    self.service.search(live, self.settings)
+        denied = PermissionError(13, "Access is denied")
+        with patch("winlauncher.search.explorer.long_paths.scandir", side_effect=denied):
+            for text in (f"{self.toolbox}\\", f'in:"{self.toolbox}"'):
+                with self.assertRaisesRegex(ValueError, "Cannot read .*Access is denied"):
+                    self.paths(text)
+        with patch("winlauncher.catalog.storage.long_paths.stat", side_effect=denied):
+            for text in (f"{self.toolbox}\\", f'in:"{self.toolbox}"'):
+                with self.assertRaisesRegex(ValueError, "Cannot read .*Access is denied"):
+                    self.paths(text)
+
+    def test_an_abandoned_folder_search_stops_asking_the_disk(self) -> None:
+        chip = replace(parse_query("", self.home), explorer=True)
+        typed = parse_query(f"{self.home}\\")
+        for query in (chip, typed, parse_query("x", self.home)):
+            cancel = threading.Event()
+
+            def cancelled_meanwhile(_path, cancel=cancel):
+                cancel.set()  # The next key arrives while a slow share answers.
+                return storage.DriveState.PRESENT
+
+            with (
+                self.subTest(query=query),
+                patch.object(storage, "drive_state", side_effect=cancelled_meanwhile),
+                patch(
+                    "winlauncher.catalog.long_paths.scandir",
+                    side_effect=AssertionError("Abandoned searches must not list folders"),
+                ),
+                patch(
+                    "winlauncher.catalog.long_paths.stat",
+                    side_effect=AssertionError("Abandoned searches must not probe markers"),
+                ),
+            ):
+                self.assertEqual(self.service.search(query, self.settings, cancel=cancel), [])
+                # Cancelled before it starts, it does not even ask the drive.
+                storage.drive_state.reset_mock()
+                self.assertEqual(self.service.search(query, self.settings, cancel=cancel), [])
+                storage.drive_state.assert_not_called()
+
+    def test_a_long_listing_keeps_the_same_entries_as_the_scope_chip(self) -> None:
+        downloads = self.home / "Downloads"
+        downloads.mkdir()
+        limit = RESULT_LIMIT_RANGE[0]
+        for index in range(limit + 5):
+            (downloads / f"document-{index:02}.txt").touch()
+        for name in ("zz-boosted.txt", "ztool.exe"):
+            (downloads / name).touch()
+        settings = replace(
+            self.settings, max_results=limit, name_priorities=(NamePriority("zz-boosted", 55),)
+        )
+        chip = replace(parse_query("", downloads), explorer=True)
+        listed = [hit.item.path for hit in self.service.search(chip, settings)]
+        self.assertIn(downloads / "ztool.exe", listed)
+        self.assertEqual(listed[0], downloads / "zz-boosted.txt")
+        # The typed folder itself takes one of the places.
+        self.assertEqual(
+            self.paths(f"{downloads}\\", settings=settings), [downloads, *listed[: limit - 1]]
+        )
+
+    def test_a_trailing_separator_needs_a_folder(self) -> None:
+        self.assertEqual(self.paths(str(self.home / "notes.txt") + os.sep), [])
+        self.assertEqual(self.paths(str(self.home / "My Doc") + os.sep), [])
+
+    def test_typed_paths_honor_ignored_priorities(self) -> None:
         ignored = replace(
             self.settings, name_priorities=(NamePriority("notes", search_priority="ignored"),)
         )
@@ -398,7 +574,7 @@ class PathNavigationTest(unittest.TestCase):
             for text in (share + "\\", share + "\\Reports\\q3"):
                 with (
                     self.subTest(text=text),
-                    self.assertRaisesRegex(ValueError, "does not respond"),
+                    self.assertRaisesRegex(storage.DriveUnavailable, "does not respond"),
                 ):
                     self.paths(text)
             self.assertEqual(self.paths("%nav_"), [])

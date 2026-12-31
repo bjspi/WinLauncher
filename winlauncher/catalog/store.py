@@ -285,6 +285,12 @@ class CatalogStore:
             query = "SELECT count(*) FROM entries WHERE path_key > ? AND path_key < ?"
             return connection.execute(query, path_range(folder)).fetchone()[0]
 
+    def has_entries_within(self, folder: Path) -> bool:
+        """Whether the catalog holds anything inside `folder`."""
+        with self.connect() as connection:
+            query = "SELECT 1 FROM entries WHERE path_key > ? AND path_key < ? LIMIT 1"
+            return connection.execute(query, path_range(folder)).fetchone() is not None
+
     def count_listed(self, source_id: str) -> int:
         """Entries a search folder lists, without those of search folders inside it."""
         with self.connect() as connection:

@@ -4,9 +4,11 @@
 to one folder followed by its direct entries (trailing separator) or to the
 entries whose names start with the last component. `%` plus a name prefix suggests folder
 variables instead, and `shell:` plus a name prefix the Windows shell folders.
-Nothing is indexed. Everything runs on a search worker and obeys the exclusion,
-priority, type and limit rules of catalog results. The catalog only contributes
-favorite flags; nothing is added to it.
+Nothing is indexed. Everything runs on a search worker and obeys the priority, type
+and limit rules of catalog results. Exclusions never hide what was typed, not even
+inside an excluded folder; the listing of a whole folder follows the rule of all live
+listings (`ExclusionPolicy.allows_listed`). The catalog only contributes favorite
+flags; nothing is added to it.
 
 Network shares and disconnected drives can block a filesystem call for many
 seconds. Every drive or share root is asked through `storage.drive_state` first,
@@ -40,7 +42,14 @@ from winlauncher.search.query import (
     split_at_first_separator,
     variable_name_prefix,
 )
-from winlauncher.search.ranking import REASON_SEPARATOR, PriorityBand, Ranker, Ranking, SearchHit
+from winlauncher.search.ranking import (
+    REASON_SEPARATOR,
+    PriorityBand,
+    Ranker,
+    Ranking,
+    SearchHit,
+    hide_fallbacks_unless_needed,
+)
 from winlauncher.settings import Settings
 
 _VARIABLE = re.compile(r"%([^%]+)%")
@@ -69,56 +78,88 @@ class _NavigationMatch:
     """A filesystem target found by navigation, before search policy is applied.
 
     `label` replaces the file name as the row title; only named targets have one,
-    such as `%APPDATA%` or `shell:Startup`. The user asked for a named target by
-    its name, so exclusions do not hide it; its contents still obey them.
+    such as `%APPDATA%` or `shell:Startup`. `listed` marks an entry that only shows
+    because its whole folder is listed, so exclusions can hide it; everything else was
+    asked for by its name or the start of it.
     """
 
     item: CatalogItem
     reason: str
     label: str | None = None
+    listed: bool = False
 
-    @property
-    def named(self) -> bool:
-        return self.label is not None
+
+@dataclass(frozen=True, slots=True)
+class PathResults:
+    """What a typed path found, and the folder whose entries it listed or completed.
+
+    `folder` is None for folder name suggestions and an exact target: they list none.
+    """
+
+    hits: list[SearchHit]
+    folder: Path | None = None
 
 
 def search_paths(
     query: SearchQuery,
     settings: Settings,
+    exclusions: ExclusionPolicy,
     cancel: threading.Event | None,
     store: CatalogStore,
     names: FolderNames | None = None,
-) -> list[SearchHit]:
-    """Resolve `query.navigation` on a worker; results obey the catalog's search policy.
+) -> PathResults:
+    """Resolve `query.navigation` on a worker, within the search policy described above.
 
-    `names` adds the Windows known folders to the environment variables. Raises
-    ValueError with a user-facing message for an unknown or relative `%NAME%`, an
-    unknown `shell:` name, an unresponsive drive or share and an unreadable folder.
+    `names` adds the Windows known folders to the environment variables. Raises an
+    error with a user-facing message for an unknown or relative `%NAME%`, an unknown
+    `shell:` name, an unreadable folder (ValueError) and a drive or share that is not
+    connected or does not respond (`storage.DriveUnavailable`).
     """
-    if (navigation := query.navigation) is None:
+    if (text := query.navigation) is None:
         raise ValueError("The query does not navigate to a path.")
-    exclusions, priorities = settings.exclusions(), settings.priorities()
-    ranker = Ranker(replace(query, navigation=None, scope=None))
-    lists_names = _lists_folder_names(navigation)
+    names = names or FolderNames()
+    ranker, priorities = Ranker(replace(query, navigation=None, scope=None)), settings.priorities()
 
-    def shown_hits() -> Iterator[tuple[bool, SearchHit]]:
-        """Each shown hit, after whether it is something other than the typed target."""
-        matches = _navigation_matches(navigation, names or FolderNames(), exclusions, cancel)
-        if lists_names:
-            matches = _with_usage(list(matches), store)
+    def shown(matches: Iterable[_NavigationMatch]) -> Iterator[SearchHit]:
         for match in matches:
-            if _cancelled(cancel):
-                return
             if (hit := _ranked_hit(match, ranker, priorities, exclusions)) is not None:
-                yield match.reason != _DIRECT_PATH_REASON, hit
+                yield hit
 
-    order = _name_order if lists_names else _display_order
-    kept = heapq.nsmallest(
-        settings.max_results, shown_hits(), key=lambda shown: (shown[0], order(shown[1]))
-    )
+    if _lists_folder_names(text):
+        suggestions = _with_usage(list(_suggested_folders(text, names, cancel)), store)
+        hits = _best_hits(shown(suggestions), query, settings.max_results, _name_order)
+        return PathResults([] if _cancelled(cancel) else _with_favorites(hits, store))
+
+    path = _resolve(text, names)
+    storage.require_drive(path)
+    browsing = text.endswith(FOLDER_SEPARATORS)
+    folder = path if browsing else _completed_folder(text, path)
+    if _cancelled(cancel) or (folder is not None and not storage.is_folder(folder)):
+        return PathResults([])
+    # The typed target comes first and never decides which entries are shown.
+    typed = _exact_target(text, path) if browsing or folder is None else None
+    hits = list(shown([typed] if typed is not None else []))
+    if folder is not None:
+        entries = _folder_entries(folder, "" if browsing else normalize(path.name), cancel)
+        room = settings.max_results - len(hits)
+        hits += _best_hits(shown(entries), query, room, _display_order)
     if _cancelled(cancel):
-        return []
-    return _with_favorites([hit for _, hit in kept], store)
+        return PathResults([])
+    return PathResults(_with_favorites(hits, store), folder)
+
+
+def _best_hits(
+    hits: Iterable[SearchHit],
+    query: SearchQuery,
+    limit: int,
+    order: Callable[[SearchHit], tuple],
+) -> list[SearchHit]:
+    """The first `limit` hits in `order`, keeping no more than that while they stream in.
+
+    Low-priority hits come last, so they never take the place of a hit that hides them.
+    """
+    best = heapq.nsmallest(limit, hits, key=lambda hit: (hit.low_priority, order(hit)))
+    return hide_fallbacks_unless_needed(best, query)
 
 
 def _ranked_hit(
@@ -129,7 +170,7 @@ def _ranked_hit(
 ) -> SearchHit | None:
     """`match` as a hit, if type, priority and exclusion rules let it be shown.
 
-    Exclusions do not apply to a named target.
+    Exclusions apply to listed entries only.
     """
     item = match.item
     candidate = Candidate.from_item(item)
@@ -137,7 +178,7 @@ def _ranked_hit(
     if not ranker.eligible(candidate, priority):
         return None
     directory = item.kind == ItemKind.FOLDER
-    if not match.named and not exclusions.allows(item.path, directory=directory):
+    if match.listed and not exclusions.allows_listed(item.path, directory=directory):
         return None
     ranking = ranker.rank(candidate, priority)
     if ranking is None:
@@ -153,9 +194,10 @@ def _explanation(match: _NavigationMatch, ranking: Ranking, hit: SearchHit) -> s
     return REASON_SEPARATOR.join((match.reason, hit.reason))
 
 
-def _display_order(hit: SearchHit) -> tuple[PriorityBand, bool, str, str]:
-    """Priority band, folders before files, then the displayed title."""
-    return (hit.band, hit.item.kind != ItemKind.FOLDER, hit.title.casefold(), str(hit.item.path))
+def _display_order(hit: SearchHit) -> tuple[bool, PriorityBand, float, str, str]:
+    """Folders before files, then band, score and displayed title, as in the scope chip."""
+    file = hit.item.kind != ItemKind.FOLDER
+    return (file, hit.band, -hit.score, hit.title.casefold(), str(hit.item.path))
 
 
 def _name_order(hit: SearchHit) -> tuple[PriorityBand, bool, float, str, str]:
@@ -200,45 +242,25 @@ def _with_favorites(hits: list[SearchHit], store: CatalogStore) -> list[SearchHi
     ]
 
 
-def _navigation_matches(
-    text: str,
-    names: FolderNames,
-    exclusions: ExclusionPolicy,
-    cancel: threading.Event | None,
+def _suggested_folders(
+    text: str, names: FolderNames, cancel: threading.Event | None
 ) -> Iterator[_NavigationMatch]:
-    """Folder variables for `%prefix`, shell folders for `shell:prefix`, else the
-    exact target, the folder and then its entries (trailing separator) or the
-    entries completing the last path component.
-
-    An excluded folder is never read, and an exact target needs no enumeration.
-    A named target, such as `%STARTUP%` in an excluded folder, is still shown.
-    """
-    if _cancelled(cancel):
-        return
+    """Folder variables for `%prefix`, shell folders for `shell:prefix`."""
     if (prefix := variable_name_prefix(text)) is not None:
         yield from _folder_variables(prefix, names.variables, cancel)
-        return
-    if (prefix := shell_folder_name_prefix(text)) is not None:
+    elif (prefix := shell_folder_name_prefix(text)) is not None:
         yield from _shell_folders(prefix, names.shell, cancel)
-        return
-    path = _resolve(text, names)
-    _require_responsive_root(path)
-    browsing = text.endswith(FOLDER_SEPARATORS)
-    if not browsing and _VARIABLE.fullmatch(text):
-        if (target := _exact_target(text, path)) is not None:
-            yield target
-        return
-    if browsing and os.path.isdir(long_paths.os_path(path)):
-        if (target := _exact_target(text, path)) is not None:
-            yield target
-    folder = path if browsing else path.parent
-    if not exclusions.allows_contents(folder):
-        return
-    if not browsing and os.path.lexists(long_paths.os_path(path)):
-        if (target := _exact_target(text, path)) is not None:
-            yield target
-        return
-    yield from _folder_entries(folder, "" if browsing else normalize(path.name), cancel)
+
+
+def _completed_folder(text: str, path: Path) -> Path | None:
+    """The folder whose entries complete the last component of `text`, resolved to `path`.
+
+    None for an exact target, which needs no enumeration. A full `%NAME%` is always
+    exact: its missing folder completes nothing.
+    """
+    if _VARIABLE.fullmatch(text) or os.path.lexists(long_paths.os_path(path)):
+        return None
+    return path.parent
 
 
 def _exact_target(text: str, path: Path) -> _NavigationMatch | None:
@@ -251,7 +273,7 @@ def _exact_target(text: str, path: Path) -> _NavigationMatch | None:
     except FileNotFoundError:
         return None
     except OSError as error:
-        raise _read_error(path, error) from error
+        raise storage.unreadable(path, error) from error
     if (variable := _VARIABLE.fullmatch(text)) is None:
         return _NavigationMatch(item, _DIRECT_PATH_REASON)
     return _NavigationMatch(item, _FOLDER_VARIABLE_REASON, _variable_label(variable[1]))
@@ -262,14 +284,12 @@ def _folder_entries(
 ) -> Iterator[_NavigationMatch]:
     """Direct entries of `folder` whose normalized names start with `prefix`.
 
-    A missing folder has no entries; an unreadable one is reported to the user.
+    An empty prefix lists the whole folder. An unreadable one is reported to the user.
     """
-    if not os.path.isdir(long_paths.os_path(folder)):
-        return
     try:
         entries = long_paths.scandir(folder)
     except OSError as error:
-        raise _read_error(folder, error) from error
+        raise storage.unreadable(folder, error) from error
     with entries:
         for entry in entries:
             if _cancelled(cancel):
@@ -277,7 +297,7 @@ def _folder_entries(
             if not normalize(entry.name).startswith(prefix):
                 continue
             if (item := _entry_item(entry)) is not None:
-                yield _NavigationMatch(item, _PATH_COMPLETION_REASON)
+                yield _NavigationMatch(item, _PATH_COMPLETION_REASON, listed=not prefix)
 
 
 def _entry_item(entry: os.DirEntry[str]) -> CatalogItem | None:
@@ -395,15 +415,6 @@ def _expand_variables(text: str, variables: Mapping[str, Path]) -> str:
         raise ValueError(f"Unknown environment variable or folder: {_variable_label(name)}")
 
     return _VARIABLE.sub(value, text)
-
-
-def _require_responsive_root(path: Path) -> None:
-    if (state := storage.drive_state(path)) is storage.DriveState.UNRESPONSIVE:
-        raise ValueError(storage.unavailable_message(path, state))
-
-
-def _read_error(path: Path, error: OSError) -> ValueError:
-    return ValueError(f"Cannot read {path}: {error.strerror or error}")
 
 
 def _variable_label(name: str) -> str:

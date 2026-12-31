@@ -27,6 +27,7 @@ from winlauncher.catalog.priority import PriorityDecision, SearchPriority
 from winlauncher.catalog.store import CatalogStore
 from winlauncher.search.candidates import Candidate, read_candidates
 from winlauncher.search.explorer import ExplorerDirectory
+from winlauncher.search.folder_only import FolderOnly, folder_only
 from winlauncher.search.native_engine import (
     log_native_failure,
     native_availability,
@@ -36,7 +37,13 @@ from winlauncher.search.native_engine import (
 )
 from winlauncher.search.navigation import FolderNames, search_paths
 from winlauncher.search.query import SearchQuery, SortOrder
-from winlauncher.search.ranking import PriorityBand, Ranker, Ranking, SearchHit
+from winlauncher.search.ranking import (
+    PriorityBand,
+    Ranker,
+    Ranking,
+    SearchHit,
+    hide_fallbacks_unless_needed,
+)
 from winlauncher.settings import Settings
 
 SortKey = tuple  # Compared lexicographically; smaller keys rank first.
@@ -131,8 +138,8 @@ class _BestHits:
 class _ExclusionCheck:
     """Exclusions for hits that would be kept; the check may probe the disk.
 
-    In an Explorer search, folders listed directly from the open folder stay
-    visible even when a marker would exclude their contents from the catalog.
+    The live entries of a folder the user opened follow the rule of all live
+    listings, `ExclusionPolicy.allows_listed`.
     """
 
     def __init__(self, exclusions: ExclusionPolicy, direct_entries: bool, skip_parent: Path | None):
@@ -141,9 +148,9 @@ class _ExclusionCheck:
         self.skip_parent = skip_parent
 
     def __call__(self, path_text: str, directory: bool, application: bool) -> bool:
-        if self.direct_entries and directory:
-            return True
         path = Path(path_text)
+        if self.direct_entries:
+            return self.exclusions.allows_listed(path, directory=directory)
         if self.skip_parent is not None and path.parent == self.skip_parent:
             return False  # Do not let stale direct rows take a place in the subfolder heap.
         return self.exclusions.allows(path, directory=directory, application=application)
@@ -151,6 +158,14 @@ class _ExclusionCheck:
     def allows(self, candidate: Candidate) -> bool:
         directory = candidate.kind == ItemKind.FOLDER
         return self(candidate.path_text, directory, candidate.application_source)
+
+
+@dataclass(frozen=True, slots=True)
+class SearchOutcome:
+    """The hits of one search, and the folder it was limited to, if it was."""
+
+    hits: list[SearchHit]
+    folder_only: FolderOnly | None = None
 
 
 class SearchService:
@@ -168,60 +183,124 @@ class SearchService:
     def search(
         self, query: SearchQuery, settings: Settings, *, cancel: threading.Event | None = None
     ) -> list[SearchHit]:
-        if query.navigation is not None:
-            logger.info("Search started: engine=path_navigation")
-            return _hide_fallbacks_unless_needed(
-                search_paths(query, settings, cancel, self.store, self.folder_names()), query
-            )
-        if query.explorer and query.scope is not None:
-            return self._search_explorer_folder(query, query.scope, settings, cancel)
-        return _hide_fallbacks_unless_needed(self._rank(query, settings, cancel), query)
+        """The hits alone; `outcome` also tells what the search left out."""
+        return self.outcome(query, settings, cancel=cancel).hits
 
-    def _search_explorer_folder(
+    def outcome(
+        self, query: SearchQuery, settings: Settings, *, cancel: threading.Event | None = None
+    ) -> SearchOutcome:
+        if _cancelled(cancel):
+            return SearchOutcome([])
+        # One policy per search: it remembers which folders hold a marker.
+        exclusions = settings.exclusions()
+        if query.navigation is not None:
+            return self._navigate(query, settings, exclusions, cancel)
+        if query.scope is not None:
+            return self._search_scope(query, query.scope, settings, exclusions, cancel)
+        return SearchOutcome(self._catalog_hits(query, settings, exclusions, cancel))
+
+    def _navigate(
+        self,
+        query: SearchQuery,
+        settings: Settings,
+        exclusions: ExclusionPolicy,
+        cancel: threading.Event | None,
+    ) -> SearchOutcome:
+        logger.info("Search started: engine=path_navigation")
+        names = self.folder_names()
+        found = search_paths(query, settings, exclusions, cancel, self.store, names)
+        if found.folder is None:
+            return SearchOutcome(found.hits)
+        only = folder_only(found.folder, exclusions, self.store, typed_path=True)
+        return SearchOutcome(found.hits, only)
+
+    def _search_scope(
         self,
         query: SearchQuery,
         folder: Path,
         settings: Settings,
+        exclusions: ExclusionPolicy,
+        cancel: threading.Event | None,
+    ) -> SearchOutcome:
+        """Explorer and the scope chip list `folder` live. `in:` filters the catalog, with
+        its learned order; it reads the folder live only if the catalog cannot answer.
+
+        A disconnected drive still has its catalog entries for `in:`.
+        """
+        state = storage.drive_state(folder)
+        if state is storage.DriveState.UNRESPONSIVE or (
+            query.explorer and state is storage.DriveState.MISSING
+        ):
+            raise storage.DriveUnavailable(storage.unavailable_message(folder, state))
+        if _cancelled(cancel):
+            return SearchOutcome([])
+        only = None
+        if state is storage.DriveState.PRESENT and storage.is_folder(folder):
+            only = folder_only(folder, exclusions, self.store)
+        if only is None and not query.explorer:
+            return SearchOutcome(self._catalog_hits(query, settings, exclusions, cancel))
+        live = replace(query, explorer=True)
+        deeper = only is None
+        hits = self._search_live_folder(live, folder, settings, exclusions, cancel, deeper=deeper)
+        return SearchOutcome(hits, only)
+
+    def _catalog_hits(
+        self,
+        query: SearchQuery,
+        settings: Settings,
+        exclusions: ExclusionPolicy,
         cancel: threading.Event | None,
     ) -> list[SearchHit]:
-        """The folder's direct entries first, then matches from its subfolders.
+        hits = self._rank(query, settings, exclusions, cancel)
+        return hide_fallbacks_unless_needed(hits, query)
+
+    def _search_live_folder(
+        self,
+        query: SearchQuery,
+        folder: Path,
+        settings: Settings,
+        exclusions: ExclusionPolicy,
+        cancel: threading.Event | None,
+        *,
+        deeper: bool,
+    ) -> list[SearchHit]:
+        """The folder's direct entries first, then with `deeper` those of its subfolders.
 
         Direct entries are listed live, so they are current even before indexing.
         Subfolder matches come from the catalog and always rank below every direct
         entry; the catalog's copies of direct entries are left out.
         """
-        if cancel is not None and cancel.is_set():
-            return []
-        storage.require_drive(folder)
         candidates = self.explorer.candidates(folder, query, cancel)
-        if cancel is not None and cancel.is_set():
+        if _cancelled(cancel):
             return []
-        direct = self._explorer_hits(query, settings, cancel, candidates)
-        if cancel is not None and cancel.is_set():
+        direct = self._explorer_hits(query, settings, exclusions, cancel, candidates)
+        if _cancelled(cancel):
             return []
-        if len(direct) == settings.max_results and (
-            query.include_low_priority or not direct[0].low_priority
+        if not deeper or (
+            len(direct) == settings.max_results
+            and (query.include_low_priority or not direct[0].low_priority)
         ):
             return direct
-        deeper = self._explorer_hits(query, settings, cancel, None)
-        if cancel is not None and cancel.is_set():
+        below = self._explorer_hits(query, settings, exclusions, cancel, None)
+        if _cancelled(cancel):
             return []
         logger.info(
             "Explorer search: entries=%d direct_hits=%d deeper_hits=%d",
             len(candidates),
             len(direct),
-            len(deeper),
+            len(below),
         )
-        return _hide_fallbacks_unless_needed([*direct, *deeper], query)[: settings.max_results]
+        return hide_fallbacks_unless_needed([*direct, *below], query)[: settings.max_results]
 
     def _explorer_hits(
         self,
         query: SearchQuery,
         settings: Settings,
+        exclusions: ExclusionPolicy,
         cancel: threading.Event | None,
         candidates: list[Candidate] | None,
     ) -> list[SearchHit]:
-        hits = self._rank(query, settings, cancel, candidates)
+        hits = self._rank(query, settings, exclusions, cancel, candidates)
         if query.include_low_priority:
             return hits
         # Folders sort first. A full heap containing fallback folders can hide
@@ -229,15 +308,17 @@ class SearchService:
         if len(hits) == settings.max_results and any(
             hit.low_priority and hit.item.kind == ItemKind.FOLDER for hit in hits
         ):
-            preferred = self._rank(query, _without_low_priority(settings), cancel, candidates)
+            ordinary = _without_low_priority(settings)
+            preferred = self._rank(query, ordinary, exclusions, cancel, candidates)
             if preferred:
                 return preferred
-        return _hide_fallbacks_unless_needed(hits, query)
+        return hide_fallbacks_unless_needed(hits, query)
 
     def _rank(
         self,
         query: SearchQuery,
         settings: Settings,
+        exclusions: ExclusionPolicy,
         cancel: threading.Event | None,
         candidates: list[Candidate] | None = None,
     ) -> list[SearchHit]:
@@ -254,7 +335,7 @@ class SearchService:
         )
         direct_entries = query.explorer and candidates is not None
         skip_parent = query.scope if query.explorer and candidates is None else None
-        check = _ExclusionCheck(settings.exclusions(), direct_entries, skip_parent)
+        check = _ExclusionCheck(exclusions, direct_entries, skip_parent)
         if native is not None:
             try:
                 return self._rank_native(native, query, settings, cancel, candidates, check)
@@ -288,7 +369,7 @@ class SearchService:
             content_search_threads=settings.content_search_threads,
             candidates=candidates,
         )
-        if cancel is not None and cancel.is_set():
+        if _cancelled(cancel):
             return []
         return [ranking.hit(candidate.to_item()) for candidate, ranking in kept]
 
@@ -306,7 +387,7 @@ class SearchService:
         best = _BestHits(settings.max_results)
         stream = candidates if candidates is not None else self._candidates(query, cancel)
         for candidate in stream:
-            if cancel is not None and cancel.is_set():
+            if _cancelled(cancel):
                 return []
             priority = priorities.evaluate(candidate)
             if not ranker.eligible(candidate, priority):
@@ -320,7 +401,7 @@ class SearchService:
             # Marker probes touch the disk, so only hits that would be kept pay for them.
             if best.would_keep(key) and check.allows(candidate):
                 best.add(key, candidate, ranking)
-        if cancel is not None and cancel.is_set():
+        if _cancelled(cancel):
             return []
         return best.hits()
 
@@ -332,6 +413,10 @@ class SearchService:
             return literal
         fuzzy = read_candidates(self.store, query, fuzzy=True, cancel=cancel)
         return itertools.chain(literal, fuzzy)
+
+
+def _cancelled(cancel: threading.Event | None) -> bool:
+    return cancel is not None and cancel.is_set()
 
 
 def _without_low_priority(settings: Settings) -> Settings:
@@ -350,11 +435,3 @@ def _without_low_priority(settings: Settings) -> Settings:
         extension_priorities=exclude_low(settings.extension_priorities),
         attribute_priorities=exclude_low(settings.attribute_priorities),
     )
-
-
-def _hide_fallbacks_unless_needed(hits: list[SearchHit], query: SearchQuery) -> list[SearchHit]:
-    """Low-priority hits appear only with `low:true` or when nothing else matched."""
-    if query.include_low_priority:
-        return hits
-    preferred = [hit for hit in hits if not hit.low_priority]
-    return preferred or hits

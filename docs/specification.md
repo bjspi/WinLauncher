@@ -182,6 +182,35 @@ periodic refresh to rediscover removal of their marker. With
 findable**) a marked folder stays an entry of its parent and is found by name, while
 everything inside it stays excluded as before.
 
+**Folders the user names are read live, excluded or not.** Exclusions decide what the
+catalog holds and what searches everywhere find; they never hide the one folder the user
+asks for. A typed path (`D:\Temp\project\`), the scope chip and an Explorer window
+therefore show the same direct entries of a folder, even if it or a folder above it is
+excluded by path, pattern or marker. In such a listing every subfolder shows, as in
+Explorer; a file is left out only if a rule names it itself, such as `*.lnk` or its own
+excluded path (`ExclusionPolicy.allows_listed`). Ignored and low priorities apply as
+everywhere. `in:` stays a filter over the catalog, with its learned order and priority
+classes, so in an indexed folder it finds what the catalog holds; if the folder is
+excluded or the catalog holds nothing below it, `in:` reads it live like the others.
+Subfolders are searched through the catalog alone, so an excluded folder, or one the
+catalog holds nothing of, yields only its own entries (`search/folder_only.py`). The bar
+says so:
+
+- the scope chip of an excluded folder is amber and reads `in project · excluded`; its
+  tooltip gives the reason;
+- the launcher's footer reads "this folder only", or "this folder only (excluded)",
+  instead of the number of indexed entries, with the reason as its tooltip; the Explorer
+  bar's narrow footer does so only if its chip names another folder;
+- without a match, the message names the folder and the reason: "No matches directly in
+  project. The folder is excluded, so its subfolders are not searched."
+
+The same footer and message appear for every typed path that lists or completes a
+folder, since direct navigation never searches subfolders; where the catalog holds
+entries below the folder, the explanation points to `in:`. A folder that cannot be listed
+(access denied) and a drive that is not connected or does not answer are reported as
+errors, never as "no matches"; `in:` still finds the catalog entries of a disconnected
+drive.
+
 ## Query language
 
 The text `?` alone, or `?` followed by a space and words, asks for the syntax
@@ -217,7 +246,7 @@ extensions and exclusions ignore accents.
 | `*.json`, `report?.json`, `report[0-9].json` | Whole-filename fnmatch patterns, including the extension |
 | `type:file`, `type:folder`, `type:dir`, `type:app` | Restrict item kind; overrides the UI kind button. `t:` is shorthand for `type:` |
 | `ext:pdf,txt`, `ext:pdf;txt`, `ext:(jpg,png)`, `ext:doc*` | Any listed extension/fnmatch pattern, case-insensitive, optional leading dots and list parentheses; `,` and `;` separate |
-| `in:"D:\Work Projects"` | Restrict to descendants of this absolute folder |
+| `in:"D:\Work Projects"` | Restrict to descendants of this absolute folder; its direct entries only, read live, if the catalog holds nothing below it or it is excluded |
 | `report D:\Work\`, `"D:\Work Projects\" report` | An absolute folder token ending with a separator acts as `in:` within a search; a leading unquoted absolute path navigates directly |
 | `path:projects/reports` | Match parent folder components in that order; intervening components allowed |
 | `reports\ 2024`, `work\client\ proposal` | A relative token ending with `\` or `/` acts as `path:` |
@@ -366,7 +395,7 @@ server names and Win32 device paths (`\\.\…`, `\\?\…`) do not enter direct
 navigation.
 An exact existing path returns the file/folder without enumerating its parent;
 a trailing separator shows the folder itself first ("Direct path", whatever its
-name and priority band), then its direct children, and an incomplete last component
+name and priority band), then its direct children, ordered as in the scope chip, and an incomplete last component
 completes names by prefix. A pasted file path can be opened directly or revealed
 with Show in containing folder / Ctrl+Enter, without a catalog entry. `%` and an
 incomplete name suggest every `%NAME%` that starts with the typed text and names an
@@ -403,18 +432,16 @@ target through its drive probe. A trailing separator or subpath restores
 normal file/folder names. Actions and favorites always use the real target path,
 never the displayed alias. Their explanation reads "Windows folder variable" or
 "Windows shell folder"; other exact targets read "Direct path" and listed or
-completed entries "Path completion". Exclusions never hide a named target
-(suggestions and exact `%NAME%` references, including a shell folder's shortcut):
-the user asked for it by name, so `shell:startup` shows even if its Start-menu
-folder is excluded. Browsing or completing inside it obeys exclusions as usual.
+completed entries "Path completion". Exclusions never hide what the user typed: an
+exact path, a named target (suggestions and exact `%NAME%` references, including a
+shell folder's shortcut) and names completed from their start. A folder listed with a
+trailing separator follows the rule for folders the user names (see Exclusions).
 Unknown completed names and relative expansion values report an error, and so
 does a folder that cannot be read (for example, access denied). Entries that
 vanish or deny access during listing and dangling links are left out.
 Resolution and enumeration run on a dedicated navigation worker pool, obey
-type, priority and exclusion rules, support cancellation and the result limit,
-and do not recursively scan or add entries to the catalog. Filesystem reads are
-skipped for excluded subtrees, including exact targets inside them, except
-named targets. Before reading, the drive or share root is checked on a separate
+type and priority rules, support cancellation and the result limit,
+and do not recursively scan or add entries to the catalog. Before reading, the drive or share root is checked on a separate
 thread for at most two seconds; a root that does not answer reports an error,
 and folder variables on
 such a root are not suggested. Catalog searches never wait for navigation.
@@ -652,8 +679,9 @@ Tab on a selected folder row (including `%NAME%` suggestions and folders found b
 direct navigation) makes that folder the scope chip and clears the query; the
 footer hint says so for folder rows. A search within the chip works like the
 Explorer bar's: live direct entries first, then catalog matches from subfolders,
-with locations relative to the folder, so a folder outside the indexed roots
-still lists its contents. Shift+Tab moves the chip to the parent folder, and
+with locations relative to the folder, so a folder outside the indexed roots or an
+excluded one still lists its own entries, the same ones as its typed path (see
+Exclusions). Shift+Tab moves the chip to the parent folder, and
 Backspace in the empty field or a click on the chip removes it. On other rows and
 without a chip, these keys keep their usual meaning. The Explorer bar's chip is its
 Explorer folder: Tab on a folder row searches inside that folder the same way, Tab
@@ -676,8 +704,8 @@ soon as another program comes to the foreground: WinLauncher watches foreground
 changes through Windows itself, because Qt misses the activation of a window that
 WinLauncher forced to the front. Explorer completion shows matching direct folders and files
 first, then matches from subfolders below a separator line; subfolder matches
-always rank below every direct entry. A regular `in:` query lists direct
-entries before deeper matches; relevance orders each group, and priority classes
+always rank below every direct entry. A regular `in:` query over the catalog lists
+direct entries before deeper matches; relevance orders each group, and priority classes
 still come first.
 
 Folder commands can opt into **Show in Explorer search** under Settings → Context
@@ -1264,8 +1292,8 @@ below, edits the name, extension and attribute rules as JSON.
 Explorer typing uses a 396-pixel-wide surface with 25-pixel one-line rows, 16-pixel
 icons and up to six visible results. The search enumerates only the current
 directory on its background worker and matches entry names, not the common parent
-path. Direct folder names participate even when index exclusions or marker files
-exclude their contents; files still obey exclusions. Folders precede files before
+path. Which direct entries participate follows the rule for folders the user names
+(see Exclusions). Folders precede files before
 the result limit. Subfolder matches come from the catalog,
 with its normal exclusions, and leave out the catalog's copies of direct entries;
 they match the path below the searched

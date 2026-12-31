@@ -281,3 +281,11 @@ def _log2(value: int) -> float:
     """
     mantissa, exponent = math.frexp(value)
     return math.log(2.0 * mantissa) / _LN2 + (exponent - 1)
+
+
+def hide_fallbacks_unless_needed(hits: list[SearchHit], query: SearchQuery) -> list[SearchHit]:
+    """Low-priority hits appear only with `low:true` or when nothing else matched."""
+    if query.include_low_priority:
+        return hits
+    preferred = [hit for hit in hits if not hit.low_priority]
+    return preferred or hits
