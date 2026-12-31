@@ -309,6 +309,7 @@ class WindowActionTest(LauncherTest):
     def test_the_bar_fits_results_that_arrive_while_a_resize_is_pending(self):
         window = self.window
         window.messages.show_summary(0, 1, None)
+        window.messages.set_activity("")  # A missing Rust engine is reported there.
         self.app.processEvents()
         bare_height = window.height()
 
